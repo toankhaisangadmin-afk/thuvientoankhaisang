@@ -17,6 +17,9 @@ import {
 import { db, handleFirestoreError, OperationType } from "../lib/firebase";
 import type {
   AcademicSemester,
+  AdminAuditActionType,
+  AdminAuditLogDoc,
+  AdminRecordDoc,
   CanonicalQuestionDoc,
   ClassAssignmentDoc,
   ClassDiscussionDoc,
@@ -31,10 +34,13 @@ import type {
   PeerHelpTicketDoc,
   PersonaMode,
   PersonalVaultItemDoc,
+  QuestionApprovalStatus,
   TargetStudentGroup,
   UserPrivateContactDoc,
   UserProfileDoc,
 } from "../modules/vinatest/vinatest-types";
+
+export const ROOT_ADMIN_EMAIL = "toankhaisangadmin@gmail.com";
 
 function clampStr(val: string | undefined | null, max: number): string {
   return (val || "").trim().slice(0, max);
@@ -1068,4 +1074,286 @@ export async function acknowledgeParentReportReply(
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
+
+// =============================================================================
+// 7. EXECUTIVE ADMIN GOVERNANCE, RBAC, TRIAGE & AUDIT TRAIL
+// =============================================================================
+
+export interface AdminActorContext {
+  uid: string;
+  displayName: string;
+  email: string;
+}
+
+export function isRootAdminEmail(email?: string | null): boolean {
+  return (email || "").trim().toLowerCase() === ROOT_ADMIN_EMAIL;
+}
+
+export function subscribeAdminRecord(
+  uid: string,
+  onUpdate: (hasAdminRecord: boolean) => void,
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, "admins", uid),
+    (snap) => onUpdate(snap.exists()),
+    () => onUpdate(false),
+  );
+}
+
+export function subscribeAllAdminsForAdmin(
+  onUpdate: (admins: AdminRecordDoc[]) => void,
+): Unsubscribe {
+  const q = query(collection(db, "admins"), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => onUpdate(snap.docs.map((d) => d.data() as AdminRecordDoc)),
+    (err) => handleFirestoreError(err, OperationType.LIST, "admins"),
+  );
+}
+
+export function subscribeAllUsersForAdmin(
+  onUpdate: (users: UserProfileDoc[]) => void,
+): Unsubscribe {
+  const q = query(collection(db, "users"), limit(300));
+  return onSnapshot(
+    q,
+    (snap) => onUpdate(snap.docs.map((d) => d.data() as UserProfileDoc)),
+    (err) => handleFirestoreError(err, OperationType.LIST, "users(admin)"),
+  );
+}
+
+export function subscribeAllClassroomsForAdmin(
+  onUpdate: (classes: ClassroomDoc[]) => void,
+): Unsubscribe {
+  const q = query(collection(db, "classrooms"), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => onUpdate(snap.docs.map((d) => d.data() as ClassroomDoc)),
+    (err) => handleFirestoreError(err, OperationType.LIST, "classrooms(admin)"),
+  );
+}
+
+export function subscribeAllSubmissionsForAdmin(
+  onUpdate: (subs: ExamSubmissionDoc[]) => void,
+): Unsubscribe {
+  const q = query(collection(db, "submissions"), limit(400));
+  return onSnapshot(
+    q,
+    (snap) => onUpdate(snap.docs.map((d) => d.data() as ExamSubmissionDoc)),
+    (err) => handleFirestoreError(err, OperationType.LIST, "submissions(admin)"),
+  );
+}
+
+export function subscribeAllCanonicalQuestionsForAdmin(
+  onUpdate: (questions: CanonicalQuestionDoc[]) => void,
+): Unsubscribe {
+  const q = query(collection(db, "questionBank"), limit(400));
+  return onSnapshot(
+    q,
+    (snap) => onUpdate(snap.docs.map((d) => d.data() as CanonicalQuestionDoc)),
+    (err) => handleFirestoreError(err, OperationType.LIST, "questionBank(admin)"),
+  );
+}
+
+export function subscribeAllParentReportsForAdmin(
+  onUpdate: (reports: ParentReportDoc[]) => void,
+): Unsubscribe {
+  const q = query(collection(db, "parentReports"), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => onUpdate(snap.docs.map((d) => d.data() as ParentReportDoc)),
+    (err) => handleFirestoreError(err, OperationType.LIST, "parentReports(admin)"),
+  );
+}
+
+export function subscribeAdminAuditLogs(
+  onUpdate: (logs: AdminAuditLogDoc[]) => void,
+): Unsubscribe {
+  const q = query(collection(db, "adminAuditLogs"), limit(150));
+  return onSnapshot(
+    q,
+    (snap) => onUpdate(snap.docs.map((d) => d.data() as AdminAuditLogDoc)),
+    (err) => handleFirestoreError(err, OperationType.LIST, "adminAuditLogs"),
+  );
+}
+
+export async function logAdminAction(params: {
+  actor: AdminActorContext;
+  actionType: AdminAuditActionType;
+  targetType: AdminAuditLogDoc["targetType"];
+  targetId: string;
+  summary: string;
+}): Promise<void> {
+  const id = generateShortId("alog");
+  const path = `adminAuditLogs/${id}`;
+  try {
+    await setDoc(doc(db, "adminAuditLogs", id), {
+      id,
+      actorId: params.actor.uid,
+      actorName: clampStr(params.actor.displayName, 120) || "Quản trị viên",
+      actorEmail: clampStr(params.actor.email, 200),
+      actionType: params.actionType,
+      targetType: params.targetType,
+      targetId: clampStr(params.targetId, 128) || "system",
+      summary: clampStr(params.summary, 500),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function adminUpdateUserGovernance(params: {
+  targetUid: string;
+  targetName: string;
+  personaMode?: PersonaMode;
+  accountStatus?: "active" | "suspended";
+  actor: AdminActorContext;
+}): Promise<void> {
+  const path = `users/${params.targetUid}`;
+  try {
+    const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    const changes: string[] = [];
+    if (params.personaMode !== undefined) {
+      payload.personaMode = params.personaMode;
+      changes.push(`vai trò -> ${params.personaMode}`);
+    }
+    if (params.accountStatus !== undefined) {
+      payload.accountStatus = params.accountStatus;
+      changes.push(`trạng thái -> ${params.accountStatus}`);
+    }
+    await updateDoc(doc(db, "users", params.targetUid), payload);
+    await logAdminAction({
+      actor: params.actor,
+      actionType: params.accountStatus !== undefined ? "user_status" : "role_change",
+      targetType: "user",
+      targetId: params.targetUid,
+      summary: `Cập nhật ${params.targetName}: ${changes.join(", ")}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminSetAdminRole(params: {
+  targetUid: string;
+  targetDisplayName: string;
+  targetEmail: string;
+  grant: boolean;
+  actor: AdminActorContext;
+}): Promise<void> {
+  const path = `admins/${params.targetUid}`;
+  try {
+    if (!params.grant) {
+      if (isRootAdminEmail(params.targetEmail)) {
+        throw new Error("Không thể thu hồi quyền Quản trị viên Gốc của hệ thống.");
+      }
+      await deleteDoc(doc(db, "admins", params.targetUid));
+    } else {
+      await setDoc(doc(db, "admins", params.targetUid), {
+        uid: params.targetUid,
+        email: clampStr(params.targetEmail || `${params.targetUid}@toankhaisang.app`, 200),
+        displayName: clampStr(params.targetDisplayName, 120) || "Quản trị viên",
+        grantedBy: params.actor.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await logAdminAction({
+      actor: params.actor,
+      actionType: "admin_grant",
+      targetType: "user",
+      targetId: params.targetUid,
+      summary: `${params.grant ? "Cấp" : "Thu hồi"} quyền Quản trị viên cho ${params.targetDisplayName}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function adminUpdateQuestionApproval(params: {
+  questionId: string;
+  approvalStatus: QuestionApprovalStatus;
+  actor: AdminActorContext;
+}): Promise<void> {
+  const path = `questionBank/${params.questionId}`;
+  try {
+    await updateDoc(doc(db, "questionBank", params.questionId), {
+      approvalStatus: params.approvalStatus,
+      approvedBy:
+        params.approvalStatus === "approved"
+          ? clampStr(params.actor.displayName, 120)
+          : "",
+      updatedAt: serverTimestamp(),
+    });
+    await logAdminAction({
+      actor: params.actor,
+      actionType: "question_review",
+      targetType: "question",
+      targetId: params.questionId,
+      summary:
+        params.approvalStatus === "approved"
+          ? `Phê duyệt câu hỏi chuẩn #${params.questionId}`
+          : `Thu hồi phê duyệt câu hỏi về Bản nháp #${params.questionId}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminDeleteQuestionFromBank(params: {
+  questionId: string;
+  actor: AdminActorContext;
+}): Promise<void> {
+  const path = `questionBank/${params.questionId}`;
+  try {
+    await deleteDoc(doc(db, "questionBank", params.questionId));
+    await logAdminAction({
+      actor: params.actor,
+      actionType: "question_review",
+      targetType: "question",
+      targetId: params.questionId,
+      summary: `Xóa câu hỏi khỏi Kho dữ liệu Cloud #${params.questionId}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function adminTriageHelpTicket(params: {
+  ticketId: string;
+  status: "open" | "in_progress" | "resolved";
+  assignedHelperId?: string;
+  assignedHelperName?: string;
+  helpfulRating?: number;
+  actor: AdminActorContext;
+}): Promise<void> {
+  const path = `helpTickets/${params.ticketId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      status: params.status,
+      updatedAt: serverTimestamp(),
+    };
+    if (params.assignedHelperId !== undefined) {
+      payload.assignedHelperId = clampStr(params.assignedHelperId, 128);
+    }
+    if (params.assignedHelperName !== undefined) {
+      payload.assignedHelperName = clampStr(params.assignedHelperName, 120);
+    }
+    if (params.helpfulRating !== undefined) {
+      payload.helpfulRating = Math.min(5, Math.max(0, params.helpfulRating));
+    }
+    await updateDoc(doc(db, "helpTickets", params.ticketId), payload);
+    await logAdminAction({
+      actor: params.actor,
+      actionType: "ticket_triage",
+      targetType: "ticket",
+      targetId: params.ticketId,
+      summary: `Điều phối phiếu hỗ trợ #${params.ticketId} -> ${params.status}${params.assignedHelperName ? ` (Giao cho: ${params.assignedHelperName})` : ""}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 

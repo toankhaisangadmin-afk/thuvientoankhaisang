@@ -1,6 +1,5 @@
 /**
- * Bộ kiểu dữ liệu hợp nhất: com.nguyenkhuyenapp (NK-VinaTest) + dolthpt.vn (DOL THPT 2025-2026)
- * Tích hợp vào dự án toankhaisang.app (Zero-Conflict Namespace)
+ * Bộ kiểu dữ liệu chuẩn hóa Nền tảng Giáo dục Toán Khai Sáng (toankhaisang.app)
  */
 
 export type UserRoleMode = "student" | "teacher";
@@ -38,7 +37,7 @@ export interface StreakState {
 export type ExamQuestionFormat = "mcq" | "true_false" | "short_answer";
 
 /**
- * 2 Chế độ làm bài học từ DOL THPT + Chế độ Thách đấu 5 câu của NK-VinaTest:
+ * 3 Chế độ làm bài luyện thi & thách đấu trên Toán Khai Sáng:
  * - chill_step: "Vừa học vừa chill" (Không giới hạn giờ, làm từng câu bấm Check đáp án & xem giải thích 4 bước ngay)
  * - serious_timed: "Học thi nghiêm túc" (Đếm ngược thời gian, làm hết bài mới chấm điểm)
  * - pvp_5q: "Thách đấu nhận sao 5 câu" (Tách riêng Chỉ Lý thuyết hoặc Tổng hợp)
@@ -81,7 +80,7 @@ export interface SubjectTopic {
   grade?: 10 | 11 | 12;
   chapterCode?: string; // VD: "C1", "C2", "C3"
   title: string;
-  subTopics?: string[]; // Bóc tách tới từng bài học nhỏ kiểu DOL THPT
+  subTopics?: string[]; // Bóc tách tới từng bài học nhỏ theo SGK
   questionCount: number;
   attemptedCount?: number;
   accuracyPct?: number;
@@ -141,7 +140,7 @@ export interface MultipleChoiceQuestion {
   statements?: TrueFalseStatement[];    // Cho format === 'true_false' (Phần II)
   shortAnswerValue?: string;            // Cho format === 'short_answer' (Phần III)
   explanation: string;
-  structuredExplanation?: StructuredStepExplanation; // Lời giải 4 bước chuẩn DOL + Socratic
+  structuredExplanation?: StructuredStepExplanation; // Lời giải 4 bước chuẩn Toán Khai Sáng + Socratic
   reportedError?: boolean;
 }
 
@@ -294,6 +293,7 @@ export interface UserProfileDoc {
   themePreference?: ThemePreference;
   dailyMicroGoalCount?: number;
   helpedCount?: number;
+  accountStatus?: "active" | "suspended";
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -484,3 +484,33 @@ export interface ParentReportReplyDoc {
   acknowledgedByTeacher: boolean;
   createdAt?: unknown;
 }
+
+export type AdminAuditActionType =
+  | "role_change"
+  | "user_status"
+  | "admin_grant"
+  | "question_review"
+  | "ticket_triage"
+  | "report_export";
+
+export interface AdminRecordDoc {
+  uid: string;
+  email: string;
+  displayName: string;
+  grantedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AdminAuditLogDoc {
+  id: string;
+  actorId: string;
+  actorName: string;
+  actorEmail: string;
+  actionType: AdminAuditActionType;
+  targetType: "user" | "question" | "ticket" | "classroom" | "system";
+  targetId: string;
+  summary: string;
+  createdAt?: unknown;
+}
+

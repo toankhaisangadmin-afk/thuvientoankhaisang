@@ -1,6 +1,6 @@
 /**
  * Bộ Công Cụ Quản Lý Kho Dữ Liệu Chuyên Sâu, Bóc Tách Đề Thi, Chẩn Đoán Vi Mô & RAG AI
- * Hợp nhất: com.nguyenkhuyenapp (NK-VinaTest) + dolthpt.vn (DOL THPT 2025-2026) -> toankhaisang.app
+ * Hệ sinh thái Giáo dục Toán Khai Sáng (toankhaisang.app)
  */
 
 import katex from "katex";
@@ -25,15 +25,23 @@ export function formatCatalogSlugTitle(slug: string): string {
     .replace(/^de-tham-khao-/i, "Đề tham khảo ")
     .replace(/-/g, " ")
     .replace(/\btn thpt\b/gi, "TN THPT")
+    .replace(/\bkscl\b/gi, "KSCL")
     .replace(/\bdgnl\b/gi, "ĐGNL")
     .replace(/\bdgtd\b/gi, "ĐGTD")
     .replace(/\bdhqg\b/gi, "ĐHQG")
     .replace(/\btp hcm\b/gi, "TP.HCM")
+    .replace(/\bgdkt ?pl\b/gi, "GD KT&PL")
+    .replace(/\bkt pl\b/gi, "GD KT&PL")
     .replace(/\btoan\b/gi, "Toán")
-    .replace(/\bvat ly\b/gi, "Vật Lý")
-    .replace(/\bhoa\b/gi, "Hóa")
-    .replace(/\bsinh\b/gi, "Sinh")
+    .replace(/\bvat l[yi]\b/gi, "Vật Lý")
+    .replace(/\bhoa hoc\b/gi, "Hóa Học")
+    .replace(/\bsinh hoc\b/gi, "Sinh Học")
     .replace(/\btieng anh\b/gi, "Tiếng Anh")
+    .replace(/\bngu van\b/gi, "Ngữ Văn")
+    .replace(/\blich su\b/gi, "Lịch Sử")
+    .replace(/\bdia l[yi]\b/gi, "Địa Lý")
+    .replace(/\btin hoc\b/gi, "Tin Học")
+    .replace(/\bcong nghe\b/gi, "Công Nghệ")
     .replace(/\bma de\b/gi, "Mã đề")
     .replace(/\blop (\d+)\b/gi, "Lớp $1")
     .replace(/\bnam hoc\b/gi, "Năm học");
@@ -49,7 +57,9 @@ export function mergeVinaTestLibrary(
 ): { merged: VinaTestDataLibrary; addedQuestions: number; addedDocs: number } {
   const existingQIds = new Set(current.questions.map((q) => q.id));
   const incomingQuestions = Array.isArray(incomingJson.questions) ? incomingJson.questions : [];
-  const newQuestions = incomingQuestions.filter((q) => q && q.id && !existingQIds.has(q.id));
+  const newQuestions = incomingQuestions.filter(
+    (q) => q && q.id && !existingQIds.has(q.id) && isValidQuestionContent(q),
+  );
 
   const existingDocIds = new Set(current.documentRepository.map((d) => d.id));
   const incomingDocs = Array.isArray(incomingJson.documentRepository)
@@ -69,7 +79,100 @@ export function mergeVinaTestLibrary(
 }
 
 /**
- * 2. Chuyển đổi cây AST Slate JSON (từ dữ liệu gốc dolthpt.vn) sang chuỗi Markdown + LaTeX ($...$)
+ * 1B. Đồng bộ hóa kho thư viện đã lưu (localStorage/Cloud) với dữ liệu gốc chuẩn (Seed v6.2+)
+ * - Loại bỏ câu hỏi lỗi RSC ($xx), bỏ bản sao trùng lặp và cập nhật phân loại môn học chính xác
+ * - Giữ nguyên các câu hỏi do giáo viên/học sinh tự import hoặc phê duyệt từ Cloud
+ */
+export function reconcileLibraryWithSeed(
+  savedLibrary: Partial<VinaTestDataLibrary> | null | undefined,
+  seedLibrary: VinaTestDataLibrary,
+): VinaTestDataLibrary {
+  if (!savedLibrary) {
+    return {
+      ...seedLibrary,
+      questions: seedLibrary.questions.filter((q) => isValidQuestionContent(q)),
+    };
+  }
+
+  const seedQMap = new Map<string, MultipleChoiceQuestion>();
+  for (const q of seedLibrary.questions) {
+    if (isValidQuestionContent(q)) {
+      seedQMap.set(q.id, q);
+    }
+  }
+
+  // Giữ các câu hỏi hợp lệ do người dùng import / câu Cloud không nằm trong tập seed cũ (dol-* hoặc seed đã cập nhật)
+  const customQuestions: MultipleChoiceQuestion[] = [];
+  const seenIds = new Set<string>();
+  const savedQuestions = Array.isArray(savedLibrary.questions) ? savedLibrary.questions : [];
+
+  for (const q of savedQuestions) {
+    if (!q || !q.id || !isValidQuestionContent(q)) continue;
+    const normalizedId = q.id.replace(/^dol-/, "tks-");
+    if (seedQMap.has(q.id) || seedQMap.has(normalizedId)) {
+      // Seed question will come fresh from seedLibrary with cleaned fields & accurate subjectId
+      continue;
+    }
+    if (q.id.startsWith("dol-")) {
+      // Drop obsolete unresolved legacy seed records that were removed in newer seed versions
+      continue;
+    }
+    if (!seenIds.has(q.id)) {
+      seenIds.add(q.id);
+      customQuestions.push(q);
+    }
+  }
+
+  const reconciledQuestions: MultipleChoiceQuestion[] = [...customQuestions];
+  for (const q of seedLibrary.questions) {
+    if (!isValidQuestionContent(q)) continue;
+    if (!seenIds.has(q.id)) {
+      seenIds.add(q.id);
+      reconciledQuestions.push(q);
+    }
+  }
+
+  // Reconcile documentRepository: seed docs override stale seed entries, preserve custom docs
+  const seedDocIds = new Set(seedLibrary.documentRepository.map((d) => d.id));
+  const savedDocs = Array.isArray(savedLibrary.documentRepository)
+    ? savedLibrary.documentRepository
+    : [];
+  const customDocs = savedDocs.filter((d) => d && d.id && !seedDocIds.has(d.id));
+  const seenDocIds = new Set<string>();
+  const reconciledDocs = [...seedLibrary.documentRepository, ...customDocs].filter((d) => {
+    if (!d?.id || seenDocIds.has(d.id)) return false;
+    seenDocIds.add(d.id);
+    return true;
+  });
+
+  // Merge subjects & tracks preserving all newly added subjects (biology, history, dgnl, ...)
+  const seedSubIds = new Set(seedLibrary.subjects.map((s) => s.id));
+  const customSubjects = (Array.isArray(savedLibrary.subjects) ? savedLibrary.subjects : []).filter(
+    (s) => s && s.id && !seedSubIds.has(s.id),
+  );
+
+  const seedTrackIds = new Set(seedLibrary.tracks.map((t) => t.id));
+  const customTracks = (Array.isArray(savedLibrary.tracks) ? savedLibrary.tracks : []).filter(
+    (t) => t && t.id && !seedTrackIds.has(t.id),
+  );
+
+  return {
+    meta: seedLibrary.meta,
+    defaultStudyGoal: savedLibrary.defaultStudyGoal || seedLibrary.defaultStudyGoal,
+    starRules: seedLibrary.starRules,
+    tracks: [...seedLibrary.tracks, ...customTracks],
+    subjects: [...seedLibrary.subjects, ...customSubjects],
+    questions: reconciledQuestions,
+    documentRepository: reconciledDocs,
+    classrooms:
+      Array.isArray(savedLibrary.classrooms) && savedLibrary.classrooms.length > 0
+        ? savedLibrary.classrooms
+        : seedLibrary.classrooms,
+  };
+}
+
+/**
+ * 2. Chuyển đổi cây AST Slate JSON sang chuỗi Markdown + LaTeX ($...$)
  */
 export function slateAstToLatexMarkdown(input: unknown): string {
   if (!input) return "";
@@ -298,7 +401,7 @@ export function buildCustomMatrixExam(
 ): MultipleChoiceQuestion[] {
   let pool = questions.filter((q) => q.subjectId === opts.subjectId && isValidQuestionContent(q));
   if (pool.length === 0) {
-    pool = questions.filter((q) => isValidQuestionContent(q));
+    return [];
   }
   if (opts.grade) {
     const byGrade = pool.filter((q) => (q.grade || "GRADE_12") === opts.grade);
@@ -400,7 +503,7 @@ ${rawExamText}
 /**
  * ============================================================================
  * 6. BỘ XUẤT ĐỀ THI RA FILE WORD (.DOC CHỈNH SỬA ĐƯỢC) & BẢN IN PDF CHUẨN BỘ GD&ĐT
- *    (Tái tạo & nâng cấp tính năng "Tải đề file Word" & "Tải đề file PDF" của com.nguyenkhuyenapp)
+ *    (Chuẩn hóa cho Hệ sinh thái Giáo dục Toán Khai Sáng)
  * ============================================================================
  */
 

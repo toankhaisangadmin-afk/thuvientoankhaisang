@@ -43,6 +43,7 @@ import {
   mergeVinaTestLibrary,
   openExamPrintablePdfWindow,
   parseRawExamTextToQuestions,
+  reconcileLibraryWithSeed,
 } from "./vinatest-importer";
 import seedDataRaw from "./vinatest-seed-data.json";
 import type {
@@ -171,8 +172,8 @@ export default function VinaTestArenaModule({
     bestStreakDays: 14,
   };
 
-  const [library, setLibrary] = useState<VinaTestDataLibrary>(
-    () => initialDatabase?.library || initialLibrary,
+  const [library, setLibrary] = useState<VinaTestDataLibrary>(() =>
+    reconcileLibraryWithSeed(initialDatabase?.library, initialLibrary),
   );
   const [stars, setStars] = useState<number>(
     () => initialDatabase?.stars ?? initialLibrary.starRules.initialStars,
@@ -241,19 +242,35 @@ export default function VinaTestArenaModule({
   const [matrixTfCount, setMatrixTfCount] = useState<number>(4);
   const [matrixSaCount, setMatrixSaCount] = useState<number>(6);
   const [streakNotice, setStreakNotice] = useState<string>("");
+  const [sessionNotice, setSessionNotice] = useState<string>("");
 
-  // Rehydrate if user switches profile in parent App
+  // Rehydrate if user switches profile in parent App OR when newly approved Cloud questions arrive
   const lastUidRef = useRef<string | undefined>(currentUser?.uid);
   useEffect(() => {
     if (currentUser?.uid !== lastUidRef.current) {
       lastUidRef.current = currentUser?.uid;
-      setLibrary(initialDatabase?.library || initialLibrary);
+      setLibrary(reconcileLibraryWithSeed(initialDatabase?.library, initialLibrary));
       setStars(initialDatabase?.stars ?? initialLibrary.starRules.initialStars);
       setXp(initialDatabase?.xp ?? 240);
       setHistory(initialDatabase?.history || []);
       const nextGoal = initialDatabase?.studyGoal || defaultGoal;
       setStudyGoal(nextGoal);
       setStreak(initialDatabase?.streak || createDefaultStreak(nextGoal));
+      return;
+    }
+    const incomingQs = initialDatabase?.library?.questions;
+    if (Array.isArray(incomingQs) && incomingQs.length > 0) {
+      setLibrary((prev) => {
+        const existingIds = new Set(prev.questions.map((q) => q.id));
+        const newValid = incomingQs.filter(
+          (q) => q && q.id && !existingIds.has(q.id) && isValidQuestionContent(q),
+        );
+        if (newValid.length === 0) return prev;
+        return {
+          ...prev,
+          questions: [...newValid, ...prev.questions],
+        };
+      });
     }
   }, [currentUser?.uid, initialDatabase]);
 
@@ -372,7 +389,7 @@ export default function VinaTestArenaModule({
   }, [inExamView, isSubmitted, activeQuestions, focusedQuestionIdx]);
 
   const referralCode =
-    currentUser?.phoneNumber || currentUser?.uid?.slice(0, 10).toUpperCase() || "0368937458";
+    currentUser?.uid?.slice(0, 10).toUpperCase() || "TKS-KHAISANG";
   const displayName =
     currentUserName || currentUser?.displayName || "Học viên Khai Sáng";
 
@@ -393,10 +410,10 @@ export default function VinaTestArenaModule({
 
   const currentSubject = useMemo(
     () =>
-      trackSubjects.find((s) => s.id === selectedSubjectId) ||
+      library.subjects.find((s) => s.id === selectedSubjectId) ||
       trackSubjects[0] ||
       library.subjects[0],
-    [trackSubjects, selectedSubjectId, library.subjects],
+    [library.subjects, trackSubjects, selectedSubjectId],
   );
 
   const microSkillStats = useMemo(
@@ -488,7 +505,7 @@ export default function VinaTestArenaModule({
     });
   }
 
-  // Start a Practice / Mock Exam / PvP 5-question session (chọn câu có nội dung sạch chuẩn)
+  // Start a Practice / Mock Exam / PvP 5-question session (chọn câu đúng chuẩn từng môn, tuyệt đối không tráo nhầm sang môn Toán)
   function startSession(
     mode: "topic" | "mock_exam" | "pvp_battle",
     execMode: PracticeExecutionMode = "chill_step",
@@ -497,22 +514,53 @@ export default function VinaTestArenaModule({
     customTitle?: string,
   ) {
     const targetSubId = customSubjectId || currentSubject.id;
+    setSessionNotice("");
+
     if (customSubjectId) {
       setSelectedSubjectId(customSubjectId);
+      const currentHasSubject = currentTrack?.subjects.includes(customSubjectId);
+      if (!currentHasSubject) {
+        const preferredTrackOrder =
+          customSubjectId === "biology"
+            ? ["track-y-khoa", "track-lop-12"]
+            : customSubjectId === "dgnl"
+              ? ["track-quan-doi-cong-an", "track-lop-12"]
+              : ["track-lop-12", "track-y-khoa", "track-quan-doi-cong-an", "track-lop-9"];
+        const matchingTrack =
+          preferredTrackOrder
+            .map((tid) => library.tracks.find((t) => t.id === tid && t.subjects.includes(customSubjectId)))
+            .find(Boolean) ||
+          library.tracks.find((t) => t.subjects.includes(customSubjectId));
+        if (matchingTrack) {
+          setSelectedTrackId(matchingTrack.id);
+        }
+      }
     }
 
     let pool = library.questions.filter(
       (q) => q.subjectId === targetSubId && isValidQuestionContent(q),
     );
     if (pool.length === 0) {
-      pool = library.questions.filter((q) => isValidQuestionContent(q));
+      pool = initialLibrary.questions.filter(
+        (q) => q.subjectId === targetSubId && isValidQuestionContent(q),
+      );
     }
+
+    if (pool.length === 0) {
+      const targetSubName =
+        library.subjects.find((s) => s.id === targetSubId)?.name || targetSubId;
+      setSessionNotice(
+        `Chưa có câu hỏi luyện tập trực tuyến cho môn ${targetSubName} trong bộ nhớ hiện tại. Vui lòng nạp thêm câu hỏi hoặc chọn môn khác.`,
+      );
+      return;
+    }
+
     if (mode === "pvp_battle" && filterKind !== "all") {
       const byKind = pool.filter((q) => q.questionType === filterKind);
       if (byKind.length > 0) pool = byKind;
     }
 
-    const count = mode === "pvp_battle" ? 5 : Math.min(22, pool.length);
+    const count = mode === "pvp_battle" ? Math.min(5, pool.length) : Math.min(22, pool.length);
     setActiveQuestions(pool.slice(0, count));
     setFocusedQuestionIdx(0);
     setUserAnswers({});
@@ -893,6 +941,19 @@ export default function VinaTestArenaModule({
                 type="button"
                 onClick={() => setStreakNotice("")}
                 className="text-sky-700 dark:text-sky-300 hover:underline cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {sessionNotice && (
+            <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/50 px-3 py-2 text-xs font-semibold text-amber-900 dark:text-amber-100">
+              <span>{sessionNotice}</span>
+              <button
+                type="button"
+                onClick={() => setSessionNotice("")}
+                className="text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1327,7 +1388,7 @@ export default function VinaTestArenaModule({
                 checked={includeSolutionsExport}
                 onChange={(e) => setIncludeSolutionsExport(e.target.checked)}
               />
-              <span>Kèm đáp án &amp; lời giải 4 bước Linear Thinking</span>
+              <span>Kèm đáp án &amp; lời giải tư duy 4 bước Toán Khai Sáng</span>
             </label>
           </div>
           <ExamCatalogBrowser
@@ -1524,7 +1585,7 @@ export default function VinaTestArenaModule({
                   </h3>
                   <p className="mt-1 text-xs text-slate-600 leading-relaxed">
                     Không áp lực thời gian. Làm từng câu, bấm <strong>Check đáp án</strong> để xem
-                    lời giải 4 bước Linear Thinking và hỏi Gia sư AI Socratic ngay.
+                    lời giải tư duy 4 bước và hỏi Gia sư AI Socratic ngay.
                   </p>
                   <ul className="mt-3 space-y-1.5 text-xs text-slate-700">
                     {currentSubject.topics.slice(0, 4).map((tp) => (
@@ -2114,11 +2175,11 @@ export default function VinaTestArenaModule({
                     )}
                   </div>
 
-                  {/* 4-Step Visual Explanation (Linear Thinking) */}
+                  {/* 4-Step Visual Explanation (Toán Khai Sáng) */}
                   {showExplanationNow && (
                     <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-xs space-y-2.5">
                       <div className="border-b border-emerald-200 pb-2 font-extrabold text-emerald-950">
-                        Lời giải tư duy 4 bước (Linear Thinking)
+                        Lời giải tư duy 4 bước Toán Khai Sáng
                       </div>
 
                       {q.structuredExplanation ? (

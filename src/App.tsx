@@ -14,6 +14,7 @@ import {
   LogIn,
   LogOut,
   Repeat,
+  ShieldCheck,
   Snowflake,
   Sparkles,
   Star,
@@ -32,6 +33,7 @@ import {
 } from "./components/ThemeAndPwaControls";
 import { ParentReportViewer } from "./modules/ecosystem/ParentReportViewer";
 import VinaTestArenaModule from "./modules/vinatest/VinaTestArenaModule";
+import { reconcileLibraryWithSeed } from "./modules/vinatest/vinatest-importer";
 import seedDataRaw from "./modules/vinatest/vinatest-seed-data.json";
 import type {
   CanonicalQuestionDoc,
@@ -57,7 +59,9 @@ import {
 import {
   createHelpTicket,
   ensureUserProfile,
+  isRootAdminEmail,
   savePersonalVaultItem,
+  subscribeAdminRecord,
   subscribeCanonicalQuestions,
   subscribeCommunityHelpers,
   subscribeEnrolledClasses,
@@ -83,16 +87,24 @@ const PersonalVaultAndPeerHelpPanel = lazy(() =>
     default: m.PersonalVaultAndPeerHelpPanel,
   })),
 );
+const AdminGovernancePanel = lazy(() =>
+  import("./modules/ecosystem/AdminGovernancePanel").then((m) => ({
+    default: m.AdminGovernancePanel,
+  })),
+);
 
 const seedLibrary = seedDataRaw as unknown as VinaTestDataLibrary;
 
-type MainTab = "overview" | "arena" | "studio" | "classrooms" | "vault_help";
+type MainTab = "overview" | "arena" | "studio" | "classrooms" | "vault_help" | "admin";
 
-const GUEST_STORAGE_KEY_PREFIX = "toankhaisang_vinatest_db_v5_";
+const STORAGE_KEY_PREFIX = "toankhaisang_db_v6_";
+const LEGACY_STORAGE_KEY_PREFIX = "toankhaisang_vinatest_db_v5_";
 
 function loadUserDatabase(uid: string): Partial<PersistedUserDatabase> | null {
   try {
-    const raw = localStorage.getItem(`${GUEST_STORAGE_KEY_PREFIX}${uid}`);
+    const raw =
+      localStorage.getItem(`${STORAGE_KEY_PREFIX}${uid}`) ||
+      localStorage.getItem(`${LEGACY_STORAGE_KEY_PREFIX}${uid}`);
     if (!raw) return null;
     return JSON.parse(raw) as Partial<PersistedUserDatabase>;
   } catch {
@@ -117,6 +129,7 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
+  const [hasAdminRecord, setHasAdminRecord] = useState(false);
   const [guestPersona, setGuestPersona] = useState<PersonaMode>("student");
   const syncedThemeUidRef = useRef<string | null>(null);
 
@@ -144,6 +157,10 @@ export default function App() {
   const displayName =
     userProfile?.displayName || firebaseUser?.displayName || "Học viên Khai Sáng";
   const activePersona: PersonaMode = userProfile?.personaMode || guestPersona;
+  const isAdmin = Boolean(
+    firebaseUser?.emailVerified &&
+      (isRootAdminEmail(firebaseUser?.email) || hasAdminRecord),
+  );
 
   const [userDb, setUserDb] = useState<Partial<PersistedUserDatabase> | null>(() =>
     loadUserDatabase("guest-ks-student"),
@@ -173,6 +190,7 @@ export default function App() {
         }
       } else {
         setUserProfile(null);
+        setHasAdminRecord(false);
         syncedThemeUidRef.current = null;
         setCanonicalQuestions([]);
         setTeacherClassrooms([]);
@@ -210,6 +228,7 @@ export default function App() {
       },
       (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`),
     );
+    const unsubAdmin = subscribeAdminRecord(uid, setHasAdminRecord);
     const unsubBank = subscribeCanonicalQuestions(uid, setCanonicalQuestions);
     const unsubTeacherClasses = subscribeTeacherClassrooms(uid, setTeacherClassrooms);
     const unsubEnrolled = subscribeEnrolledClasses(uid, setEnrolledClassRefs);
@@ -219,6 +238,7 @@ export default function App() {
 
     return () => {
       unsubProfile();
+      unsubAdmin();
       unsubBank();
       unsubTeacherClasses();
       unsubEnrolled();
@@ -257,7 +277,7 @@ export default function App() {
     (nextDb: PersistedUserDatabase) => {
       setUserDb(nextDb);
       try {
-        localStorage.setItem(`${GUEST_STORAGE_KEY_PREFIX}${activeUid}`, JSON.stringify(nextDb));
+        localStorage.setItem(`${STORAGE_KEY_PREFIX}${activeUid}`, JSON.stringify(nextDb));
       } catch {
         // Ignore storage quota errors
       }
@@ -390,18 +410,25 @@ export default function App() {
 
   const mergedInitialDb = useMemo(() => {
     const base = userDb ? { ...userDb } : {};
-    if (canonicalQuestions.length === 0) return base;
-    const currentLib = base.library || seedLibrary;
+    const currentLib = reconcileLibraryWithSeed(base.library, seedLibrary);
+    if (canonicalQuestions.length === 0) {
+      return {
+        ...base,
+        library: currentLib,
+      };
+    }
     const seen = new Set(currentLib.questions.map((q) => q.id));
     const approvedCloud = canonicalQuestions.filter(
       (q) => q.approvalStatus === "approved" && !seen.has(q.id),
     );
-    if (approvedCloud.length === 0) return base;
     return {
       ...base,
       library: {
         ...currentLib,
-        questions: [...approvedCloud, ...currentLib.questions],
+        questions:
+          approvedCloud.length > 0
+            ? [...approvedCloud, ...currentLib.questions]
+            : currentLib.questions,
       },
     };
   }, [userDb, canonicalQuestions]);
@@ -452,30 +479,42 @@ export default function App() {
 
   // Role-adapted desktop navigation (4-5 links, strictly 1 row)
   const navItems = useMemo(() => {
+    const adminItem = {
+      id: "admin" as MainTab,
+      label: "Quản trị",
+      shortLabel: "Quản trị",
+      icon: ShieldCheck,
+    };
     if (activePersona === "teacher") {
-      return [
+      const items = [
         { id: "overview" as MainTab, label: "Bảng điều khiển", shortLabel: "Trang chủ", icon: Compass },
         { id: "studio" as MainTab, label: "Xưởng Đề", shortLabel: "Xưởng Đề", icon: Wand2 },
         { id: "classrooms" as MainTab, label: "Lớp & Chấm bài", shortLabel: "Lớp học", icon: Users },
         { id: "arena" as MainTab, label: "Kho Đề 2.067", shortLabel: "Kho Đề", icon: Trophy },
-        { id: "vault_help" as MainTab, label: "Hỏi đáp", shortLabel: "Hỏi đáp", icon: HeartHandshake },
+        ...(isAdmin
+          ? [adminItem]
+          : [{ id: "vault_help" as MainTab, label: "Hỏi đáp", shortLabel: "Hỏi đáp", icon: HeartHandshake }]),
       ];
+      return items;
     }
     if (activePersona === "volunteer") {
-      return [
+      const items = [
         { id: "overview" as MainTab, label: "Trực chiến", shortLabel: "Trang chủ", icon: Compass },
         { id: "vault_help" as MainTab, label: "Hàng đợi Trợ giúp", shortLabel: "Trợ giúp", icon: HeartHandshake },
         { id: "arena" as MainTab, label: "Kho Đề 2.067", shortLabel: "Kho Đề", icon: Trophy },
         { id: "classrooms" as MainTab, label: "Lớp học", shortLabel: "Lớp học", icon: Users },
+        ...(isAdmin ? [adminItem] : []),
       ];
+      return items;
     }
     return [
       { id: "overview" as MainTab, label: "Trang chủ", shortLabel: "Trang chủ", icon: Compass },
       { id: "arena" as MainTab, label: "Phòng thi & Kho Đề", shortLabel: "Phòng thi", icon: Trophy },
       { id: "classrooms" as MainTab, label: "Lớp học", shortLabel: "Lớp học", icon: Users },
       { id: "vault_help" as MainTab, label: "Thư viện & Hỏi bài", shortLabel: "Thư viện", icon: HeartHandshake },
+      ...(isAdmin ? [adminItem] : []),
     ];
-  }, [activePersona]);
+  }, [activePersona, isAdmin]);
 
   // If URL has ?report=<reportId>, render the shareable Parent Report card
   if (reportIdParam) {
@@ -728,6 +767,20 @@ export default function App() {
                 </div>
               </div>
 
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("admin");
+                    setShowAccountModal(false);
+                  }}
+                  className="inline-flex w-full min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-900 dark:bg-blue-700 py-2.5 font-extrabold text-white hover:bg-slate-800 dark:hover:bg-blue-600 cursor-pointer"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>Mở Trung tâm Điều hành Quản trị</span>
+                </button>
+              )}
+
               {firebaseUser && (
                 <button
                   type="button"
@@ -745,7 +798,21 @@ export default function App() {
 
       {/* Main Content */}
       <main className="pb-20 md:pb-12">
-        {activeTab === "overview" && (
+        {userProfile?.accountStatus === "suspended" && !isAdmin ? (
+          <div className="mx-auto max-w-3xl p-6">
+            <div className="rounded-3xl border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 p-8 text-center space-y-3">
+              <h2 className="text-lg font-extrabold text-red-700 dark:text-red-300">
+                Tài khoản hiện đang tạm khóa bởi Quản trị viên
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Tài khoản <strong>{displayName}</strong> đang tạm thời bị hạn chế quyền truy cập.
+                Vui lòng liên hệ Ban Điều hành Toán Khai Sáng để được hỗ trợ mở khóa.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <>
+            {activeTab === "overview" && (
           <div className="mx-auto max-w-6xl space-y-6 p-4 pt-6">
             {/* PERSONA 1: STUDENT HOME ("Hôm nay em làm gì?" + Spaced Repetition) */}
             {activePersona === "student" && (
@@ -1187,7 +1254,21 @@ export default function App() {
               }}
             />
           )}
+
+          {activeTab === "admin" && (
+            <AdminGovernancePanel
+              uid={firebaseUser?.uid || null}
+              displayName={displayName}
+              email={firebaseUser?.email || null}
+              isAdmin={isAdmin}
+              seedQuestions={seedLibrary.questions}
+              helpTickets={helpTickets}
+              onRequireSignIn={handleGoogleSignIn}
+            />
+          )}
         </Suspense>
+          </>
+        )}
       </main>
 
       {/* Mobile Sticky Bottom Thumb Bar (Hidden inside active Zen CBT Exam Room) */}

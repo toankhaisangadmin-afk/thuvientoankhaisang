@@ -101,7 +101,7 @@ async function startServer() {
   app.use(express.json({ limit: "2mb" }));
 
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, service: "toankhaisang-vinatest", timestamp: new Date().toISOString() });
+    res.json({ ok: true, service: "toankhaisang-platform", timestamp: new Date().toISOString() });
   });
 
   // 1. Gia sư AI Socratic RAG 3 Nấc

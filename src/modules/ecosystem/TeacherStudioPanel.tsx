@@ -635,7 +635,7 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
               <option value="all">Tất cả nguồn</option>
               <option value="approved">Đã duyệt chuẩn</option>
               <option value="draft">Bản nháp của tôi</option>
-              <option value="seed">Kho đề gốc DOL</option>
+              <option value="seed">Kho đề chuẩn Khai Sáng</option>
             </select>
           </div>
 
