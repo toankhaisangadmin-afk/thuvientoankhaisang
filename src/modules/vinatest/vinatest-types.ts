@@ -267,3 +267,206 @@ export interface VinaTestDataLibrary {
   documentRepository: ExamDocumentItem[];
   classrooms: ClassroomItem[];
 }
+
+// =============================================================================
+// 5-PILLAR ECOSYSTEM FIRESTORE TYPES
+// =============================================================================
+
+export type PersonaMode = "student" | "teacher" | "volunteer";
+export type AcademicSemester = "HK1" | "HK2" | "Ôn thi THPT";
+export type TargetStudentGroup = "Chính khóa" | "Bù lỗ hổng" | "Bứt phá 9+";
+export type AssignmentGradingMode = "auto_only" | "hybrid_ai_teacher" | "teacher_official";
+export type QuestionApprovalStatus = "draft" | "approved";
+
+export interface UserProfileDoc {
+  uid: string;
+  displayName: string;
+  personaMode: PersonaMode;
+  stars: number;
+  xp: number;
+  mentorXp: number;
+  streakDays?: number;
+  bestStreakDays?: number;
+  freezeTokens?: number;
+  todayStreakStatus?: StreakStatus;
+  strongTopics?: string[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface UserPrivateContactDoc {
+  uid: string;
+  email?: string;
+  parentEmail?: string;
+  parentZalo?: string;
+  parentMessenger?: string;
+  updatedAt?: unknown;
+}
+
+export interface CanonicalQuestionDoc extends MultipleChoiceQuestion {
+  authorId: string;
+  authorName: string;
+  crossTopics?: string[];
+  parentQuestionId?: string;
+  approvalStatus: QuestionApprovalStatus;
+  approvedBy?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ClassroomDoc {
+  id: string;
+  teacherId: string;
+  teacherName: string;
+  name: string;
+  code: string;
+  academicYear: string;
+  semester: AcademicSemester;
+  grade: number;
+  subjects?: string[];
+  memberCount: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface EnrolledClassRefDoc {
+  classroomId: string;
+  className: string;
+  code?: string;
+  academicYear?: string;
+  semester?: string;
+  teacherName?: string;
+  joinedAt?: unknown;
+}
+
+export interface ClassRosterMemberDoc {
+  studentId: string;
+  studentName: string;
+  targetGroup: TargetStudentGroup;
+  parentEmail?: string;
+  parentZalo?: string;
+  parentMessenger?: string;
+  joinedAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ClassAssignmentDoc {
+  id: string;
+  classroomId: string;
+  teacherId: string;
+  title: string;
+  subjectId: string;
+  targetGroup: "all" | TargetStudentGroup;
+  questionIds: string[];
+  durationMinutes: number;
+  dueDate?: string;
+  gradingMode: AssignmentGradingMode;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ClassDiscussionDoc {
+  id: string;
+  classroomId: string;
+  authorId: string;
+  authorAlias: string;
+  isAnonymous: boolean;
+  content: string;
+  createdAt?: unknown;
+}
+
+export interface ClassDiscussionReplyDoc {
+  id: string;
+  authorId: string;
+  authorName: string;
+  isTeacher: boolean;
+  content: string;
+  createdAt?: unknown;
+}
+
+export interface ExamSubmissionDoc {
+  id: string;
+  classroomId: string;
+  assignmentId: string;
+  studentId: string;
+  studentName: string;
+  teacherId: string;
+  subjectId: string;
+  title: string;
+  answersMap?: Record<string, string>;
+  tfAnswersMap?: Record<string, Record<string, boolean>>;
+  shortAnswersMap?: Record<string, string>;
+  essayExplanation?: string;
+  autoScore10: number;
+  totalQuestions: number;
+  correctCount: number;
+  aiGradingStatus: "none" | "completed";
+  aiScore10?: number;
+  aiFeedback?: string;
+  teacherReviewStatus: "none" | "requested" | "graded";
+  teacherScore10?: number;
+  teacherFeedback?: string;
+  finalScore10: number;
+  submittedAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PersonalVaultItemDoc {
+  id: string;
+  ownerId: string;
+  itemType: "saved_question" | "custom_deck";
+  title: string;
+  questionId?: string;
+  questionIds?: string[];
+  note?: string;
+  mastered: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PeerHelpTicketDoc {
+  id: string;
+  requesterId: string;
+  requesterName: string;
+  classroomId?: string;
+  subjectId: string;
+  questionId: string;
+  questionContent: string;
+  studentAttemptNote?: string;
+  targetHelperType: "peer_top" | "volunteer" | "teacher" | "any";
+  assignedHelperId?: string;
+  assignedHelperName?: string;
+  status: "open" | "in_progress" | "resolved";
+  helpfulRating?: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PeerHelpMessageDoc {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole: "requester" | "helper" | "teacher";
+  content: string;
+  createdAt?: unknown;
+}
+
+export interface ParentReportDoc {
+  id: string;
+  teacherId: string;
+  teacherName: string;
+  classroomId: string;
+  classroomName: string;
+  studentId: string;
+  studentName: string;
+  academicYear?: string;
+  semester?: string;
+  avgScore10: number;
+  completedCount: number;
+  strengths?: string;
+  weaknesses?: string;
+  teacherComment: string;
+  sentChannels: Array<"email" | "zalo" | "messenger" | "web_link">;
+  createdAt?: unknown;
+}
+

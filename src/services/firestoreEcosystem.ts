@@ -1,0 +1,962 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from "firebase/firestore";
+import { db, handleFirestoreError, OperationType } from "../lib/firebase";
+import type {
+  AcademicSemester,
+  CanonicalQuestionDoc,
+  ClassAssignmentDoc,
+  ClassDiscussionDoc,
+  ClassDiscussionReplyDoc,
+  ClassroomDoc,
+  ClassRosterMemberDoc,
+  EnrolledClassRefDoc,
+  ExamSubmissionDoc,
+  ParentReportDoc,
+  PeerHelpMessageDoc,
+  PeerHelpTicketDoc,
+  PersonaMode,
+  PersonalVaultItemDoc,
+  TargetStudentGroup,
+  UserPrivateContactDoc,
+  UserProfileDoc,
+} from "../modules/vinatest/vinatest-types";
+
+function clampStr(val: string | undefined | null, max: number): string {
+  return (val || "").trim().slice(0, max);
+}
+
+export function sanitizeId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 120);
+  return cleaned || `id-${Date.now()}`;
+}
+
+export function generateShortId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return sanitizeId(`${prefix}-${Date.now()}-${rand}`);
+}
+
+// =============================================================================
+// 1. USER PROFILE & PRIVATE CONTACT (PII ISOLATED)
+// =============================================================================
+
+export async function ensureUserProfile(params: {
+  uid: string;
+  displayName: string;
+  email?: string | null;
+}): Promise<UserProfileDoc> {
+  const userPath = `users/${params.uid}`;
+  const ref = doc(db, "users", params.uid);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return snap.data() as UserProfileDoc;
+    }
+
+    const profile: UserProfileDoc = {
+      uid: params.uid,
+      displayName: clampStr(params.displayName, 120) || "Thành viên Khai Sáng",
+      personaMode: "student",
+      stars: 20,
+      xp: 240,
+      mentorXp: 0,
+      streakDays: 3,
+      bestStreakDays: 14,
+      freezeTokens: 2,
+      todayStreakStatus: "NOT_STREAK",
+      strongTopics: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await setDoc(ref, profile);
+
+    if (params.email) {
+      const privRef = doc(db, "users", params.uid, "private", "contact");
+      await setDoc(privRef, {
+        uid: params.uid,
+        email: clampStr(params.email, 200),
+        parentEmail: "",
+        parentZalo: "",
+        parentMessenger: "",
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return profile;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, userPath);
+  }
+}
+
+export async function updateUserProfileFields(
+  uid: string,
+  fields: Partial<
+    Pick<
+      UserProfileDoc,
+      | "displayName"
+      | "personaMode"
+      | "stars"
+      | "xp"
+      | "streakDays"
+      | "bestStreakDays"
+      | "freezeTokens"
+      | "todayStreakStatus"
+      | "strongTopics"
+    >
+  >,
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (fields.displayName !== undefined) payload.displayName = clampStr(fields.displayName, 120);
+    if (fields.personaMode !== undefined) payload.personaMode = fields.personaMode;
+    if (fields.stars !== undefined) payload.stars = Math.max(0, Math.min(1000000, fields.stars));
+    if (fields.xp !== undefined) payload.xp = Math.max(0, Math.min(10000000, fields.xp));
+    if (fields.streakDays !== undefined) payload.streakDays = Math.max(0, fields.streakDays);
+    if (fields.bestStreakDays !== undefined) payload.bestStreakDays = Math.max(0, fields.bestStreakDays);
+    if (fields.freezeTokens !== undefined) payload.freezeTokens = Math.max(0, fields.freezeTokens);
+    if (fields.todayStreakStatus !== undefined) payload.todayStreakStatus = fields.todayStreakStatus;
+    if (fields.strongTopics !== undefined) {
+      payload.strongTopics = fields.strongTopics.slice(0, 10).map((t) => clampStr(t, 120));
+    }
+    await updateDoc(doc(db, "users", uid), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function getPrivateContact(uid: string): Promise<UserPrivateContactDoc | null> {
+  const path = `users/${uid}/private/contact`;
+  try {
+    const snap = await getDoc(doc(db, "users", uid, "private", "contact"));
+    return snap.exists() ? (snap.data() as UserPrivateContactDoc) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function savePrivateContact(
+  uid: string,
+  contact: Partial<Omit<UserPrivateContactDoc, "uid" | "updatedAt">>,
+): Promise<void> {
+  const path = `users/${uid}/private/contact`;
+  try {
+    const ref = doc(db, "users", uid, "private", "contact");
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid,
+        email: clampStr(contact.email, 200),
+        parentEmail: clampStr(contact.parentEmail, 200),
+        parentZalo: clampStr(contact.parentZalo, 60),
+        parentMessenger: clampStr(contact.parentMessenger, 120),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        email: clampStr(contact.email ?? snap.data().email, 200),
+        parentEmail: clampStr(contact.parentEmail ?? snap.data().parentEmail, 200),
+        parentZalo: clampStr(contact.parentZalo ?? snap.data().parentZalo, 60),
+        parentMessenger: clampStr(contact.parentMessenger ?? snap.data().parentMessenger, 120),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeCommunityHelpers(
+  onUpdate: (users: UserProfileDoc[]) => void,
+): Unsubscribe {
+  const q = query(collection(db, "users"), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as UserProfileDoc));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, "users"),
+  );
+}
+
+// =============================================================================
+// 2. CANONICAL QUESTION BANK (STANDARDIZED + REMIXED + TEACHER APPROVED)
+// =============================================================================
+
+export function subscribeCanonicalQuestions(
+  uid: string,
+  onUpdate: (questions: CanonicalQuestionDoc[]) => void,
+): Unsubscribe {
+  const approvedQ = query(
+    collection(db, "questionBank"),
+    where("approvalStatus", "==", "approved"),
+    limit(150),
+  );
+  const myDraftQ = query(
+    collection(db, "questionBank"),
+    where("authorId", "==", uid),
+    limit(150),
+  );
+
+  let approvedMap = new Map<string, CanonicalQuestionDoc>();
+  let myMap = new Map<string, CanonicalQuestionDoc>();
+
+  const emit = () => {
+    const merged = new Map<string, CanonicalQuestionDoc>([...approvedMap, ...myMap]);
+    onUpdate([...merged.values()]);
+  };
+
+  const unsub1 = onSnapshot(
+    approvedQ,
+    (snap) => {
+      approvedMap = new Map(snap.docs.map((d) => [d.id, d.data() as CanonicalQuestionDoc]));
+      emit();
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, "questionBank(approved)"),
+  );
+
+  const unsub2 = onSnapshot(
+    myDraftQ,
+    (snap) => {
+      myMap = new Map(snap.docs.map((d) => [d.id, d.data() as CanonicalQuestionDoc]));
+      emit();
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, "questionBank(author)"),
+  );
+
+  return () => {
+    unsub1();
+    unsub2();
+  };
+}
+
+export async function saveQuestionToCanonicalBank(
+  q: Omit<CanonicalQuestionDoc, "createdAt" | "updatedAt">,
+): Promise<string> {
+  const id = sanitizeId(q.id || generateShortId("q"));
+  const path = `questionBank/${id}`;
+  try {
+    const payload: Record<string, unknown> = {
+      id,
+      authorId: q.authorId,
+      authorName: clampStr(q.authorName, 120) || "Giáo viên",
+      subjectId: clampStr(q.subjectId, 40) || "math",
+      topicId: clampStr(q.topicId, 80) || "general",
+      format: q.format || "mcq",
+      questionType: q.questionType || "calculation",
+      difficulty: q.difficulty || "thong_hieu",
+      grade: clampStr(q.grade, 20) || "GRADE_12",
+      chapter: clampStr(q.chapter, 200),
+      topic: clampStr(q.topic, 200),
+      questionCategory: clampStr(q.questionCategory, 200),
+      crossTopics: (q.crossTopics || []).slice(0, 6).map((t) => clampStr(t, 120)),
+      parentQuestionId: clampStr(q.parentQuestionId, 128),
+      content: clampStr(q.content, 8000),
+      options: (q.options || []).slice(0, 4),
+      correctOptionId: q.correctOptionId || "",
+      statements: (q.statements || []).slice(0, 4),
+      shortAnswerValue: clampStr(q.shortAnswerValue, 80),
+      explanation: clampStr(q.explanation, 12000),
+      structuredExplanation: q.structuredExplanation || {
+        givenInfo: "",
+        conceptHint: "",
+        stepByStep: clampStr(q.explanation, 4000),
+        commonTrap: "",
+      },
+      approvalStatus: q.approvalStatus || "draft",
+      approvedBy: clampStr(q.approvedBy, 120),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, "questionBank", id), payload);
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function approveCanonicalQuestion(
+  questionId: string,
+  approverName: string,
+): Promise<void> {
+  const path = `questionBank/${questionId}`;
+  try {
+    await updateDoc(doc(db, "questionBank", questionId), {
+      approvalStatus: "approved",
+      approvedBy: clampStr(approverName, 120),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+// =============================================================================
+// 3. CLASSROOMS BY ACADEMIC YEAR & SEMESTER + ATOMIC JOIN
+// =============================================================================
+
+export async function createTeacherClassroom(params: {
+  teacherId: string;
+  teacherName: string;
+  name: string;
+  academicYear: string;
+  semester: AcademicSemester;
+  grade: number;
+  subjects: string[];
+}): Promise<ClassroomDoc> {
+  const id = generateShortId("cls");
+  const code = sanitizeId(
+    `KS${params.grade}${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+  );
+  const batch = writeBatch(db);
+
+  const classroomData: ClassroomDoc = {
+    id,
+    teacherId: params.teacherId,
+    teacherName: clampStr(params.teacherName, 120) || "Giáo viên",
+    name: clampStr(params.name, 160),
+    code,
+    academicYear: clampStr(params.academicYear, 24) || "2025-2026",
+    semester: params.semester,
+    grade: Math.min(12, Math.max(9, params.grade)),
+    subjects: params.subjects.slice(0, 8).map((s) => clampStr(s, 40)),
+    memberCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  batch.set(doc(db, "classrooms", id), classroomData);
+  batch.set(doc(db, "classCodes", code), {
+    code,
+    classroomId: id,
+    teacherId: params.teacherId,
+    className: classroomData.name,
+    academicYear: classroomData.academicYear,
+    semester: classroomData.semester,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return classroomData;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `classrooms/${id}`);
+  }
+}
+
+export async function joinClassroomByCode(params: {
+  code: string;
+  studentId: string;
+  studentName: string;
+  parentEmail?: string;
+  parentZalo?: string;
+  parentMessenger?: string;
+}): Promise<{ classroomId: string; className: string }> {
+  const cleanCode = sanitizeId(params.code.trim().toUpperCase());
+  const codePath = `classCodes/${cleanCode}`;
+  try {
+    const codeSnap = await getDoc(doc(db, "classCodes", cleanCode));
+    if (!codeSnap.exists()) {
+      throw new Error(`Không tìm thấy lớp học với mã "${cleanCode}".`);
+    }
+    const lookup = codeSnap.data() as {
+      classroomId: string;
+      className: string;
+      academicYear?: string;
+      semester?: string;
+    };
+    const classroomSnap = await getDoc(doc(db, "classrooms", lookup.classroomId));
+    if (!classroomSnap.exists()) {
+      throw new Error("Lớp học này không còn tồn tại.");
+    }
+    const classroom = classroomSnap.data() as ClassroomDoc;
+
+    const existingRoster = await getDoc(
+      doc(db, "classrooms", lookup.classroomId, "roster", params.studentId),
+    );
+    if (existingRoster.exists()) {
+      return { classroomId: lookup.classroomId, className: lookup.className };
+    }
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, "classrooms", lookup.classroomId, "roster", params.studentId), {
+      studentId: params.studentId,
+      studentName: clampStr(params.studentName, 120) || "Học sinh",
+      targetGroup: "Chính khóa",
+      parentEmail: clampStr(params.parentEmail, 200),
+      parentZalo: clampStr(params.parentZalo, 60),
+      parentMessenger: clampStr(params.parentMessenger, 120),
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, "users", params.studentId, "enrolledClasses", lookup.classroomId), {
+      classroomId: lookup.classroomId,
+      className: classroom.name,
+      code: classroom.code,
+      academicYear: classroom.academicYear,
+      semester: classroom.semester,
+      teacherName: classroom.teacherName,
+      joinedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, "classrooms", lookup.classroomId), {
+      memberCount: (classroom.memberCount || 0) + 1,
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return { classroomId: lookup.classroomId, className: classroom.name };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, codePath);
+  }
+}
+
+export function subscribeTeacherClassrooms(
+  teacherId: string,
+  onUpdate: (classes: ClassroomDoc[]) => void,
+): Unsubscribe {
+  const q = query(collection(db, "classrooms"), where("teacherId", "==", teacherId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as ClassroomDoc));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, "classrooms"),
+  );
+}
+
+export function subscribeEnrolledClasses(
+  uid: string,
+  onUpdate: (refs: EnrolledClassRefDoc[]) => void,
+): Unsubscribe {
+  const q = collection(db, "users", uid, "enrolledClasses");
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as EnrolledClassRefDoc));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/enrolledClasses`),
+  );
+}
+
+export async function fetchClassroomById(classroomId: string): Promise<ClassroomDoc | null> {
+  const path = `classrooms/${classroomId}`;
+  try {
+    const snap = await getDoc(doc(db, "classrooms", classroomId));
+    return snap.exists() ? (snap.data() as ClassroomDoc) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export function subscribeClassroomRoster(
+  classroomId: string,
+  onUpdate: (members: ClassRosterMemberDoc[]) => void,
+): Unsubscribe {
+  const q = collection(db, "classrooms", classroomId, "roster");
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as ClassRosterMemberDoc));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, `classrooms/${classroomId}/roster`),
+  );
+}
+
+export async function updateRosterMemberByTeacher(
+  classroomId: string,
+  studentId: string,
+  updates: {
+    studentName: string;
+    targetGroup: TargetStudentGroup;
+    parentEmail?: string;
+    parentZalo?: string;
+    parentMessenger?: string;
+  },
+): Promise<void> {
+  const path = `classrooms/${classroomId}/roster/${studentId}`;
+  try {
+    await updateDoc(doc(db, "classrooms", classroomId, "roster", studentId), {
+      studentName: clampStr(updates.studentName, 120),
+      targetGroup: updates.targetGroup,
+      parentEmail: clampStr(updates.parentEmail, 200),
+      parentZalo: clampStr(updates.parentZalo, 60),
+      parentMessenger: clampStr(updates.parentMessenger, 120),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeClassroomAssignments(
+  classroomId: string,
+  onUpdate: (assignments: ClassAssignmentDoc[]) => void,
+): Unsubscribe {
+  const q = collection(db, "classrooms", classroomId, "assignments");
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as ClassAssignmentDoc));
+    },
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `classrooms/${classroomId}/assignments`),
+  );
+}
+
+export async function createClassAssignment(
+  params: Omit<ClassAssignmentDoc, "id" | "createdAt" | "updatedAt">,
+): Promise<string> {
+  const id = generateShortId("asg");
+  const path = `classrooms/${params.classroomId}/assignments/${id}`;
+  try {
+    await setDoc(doc(db, "classrooms", params.classroomId, "assignments", id), {
+      id,
+      classroomId: params.classroomId,
+      teacherId: params.teacherId,
+      title: clampStr(params.title, 200),
+      subjectId: clampStr(params.subjectId, 40),
+      targetGroup: params.targetGroup,
+      questionIds: params.questionIds.slice(0, 60),
+      durationMinutes: Math.min(240, Math.max(5, params.durationMinutes)),
+      dueDate: clampStr(params.dueDate, 40),
+      gradingMode: params.gradingMode,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeClassroomDiscussions(
+  classroomId: string,
+  onUpdate: (discussions: ClassDiscussionDoc[]) => void,
+): Unsubscribe {
+  const q = collection(db, "classrooms", classroomId, "discussions");
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as ClassDiscussionDoc));
+    },
+    (err) =>
+      handleFirestoreError(err, OperationType.LIST, `classrooms/${classroomId}/discussions`),
+  );
+}
+
+export async function postClassroomDiscussion(params: {
+  classroomId: string;
+  authorId: string;
+  authorAlias: string;
+  isAnonymous: boolean;
+  content: string;
+}): Promise<void> {
+  const id = generateShortId("disc");
+  const path = `classrooms/${params.classroomId}/discussions/${id}`;
+  try {
+    await setDoc(doc(db, "classrooms", params.classroomId, "discussions", id), {
+      id,
+      classroomId: params.classroomId,
+      authorId: params.authorId,
+      authorAlias: clampStr(params.authorAlias, 120),
+      isAnonymous: params.isAnonymous,
+      content: clampStr(params.content, 4000),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchDiscussionReplies(
+  classroomId: string,
+  discussionId: string,
+): Promise<ClassDiscussionReplyDoc[]> {
+  const path = `classrooms/${classroomId}/discussions/${discussionId}/replies`;
+  try {
+    const snap = await getDocs(collection(db, path));
+    return snap.docs.map((d) => d.data() as ClassDiscussionReplyDoc);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function postDiscussionReply(params: {
+  classroomId: string;
+  discussionId: string;
+  authorId: string;
+  authorName: string;
+  isTeacher: boolean;
+  content: string;
+}): Promise<void> {
+  const id = generateShortId("rep");
+  const path = `classrooms/${params.classroomId}/discussions/${params.discussionId}/replies/${id}`;
+  try {
+    await setDoc(doc(db, path), {
+      id,
+      authorId: params.authorId,
+      authorName: clampStr(params.authorName, 120),
+      isTeacher: params.isTeacher,
+      content: clampStr(params.content, 4000),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+// =============================================================================
+// 4. HYBRID SUBMISSIONS (AUTO + AI RUBRIC + TEACHER OFFICIAL GRADING)
+// =============================================================================
+
+export function subscribeSubmissionsForRole(
+  uid: string,
+  mode: PersonaMode,
+  onUpdate: (items: ExamSubmissionDoc[]) => void,
+): Unsubscribe {
+  const field = mode === "teacher" ? "teacherId" : "studentId";
+  const q = query(collection(db, "submissions"), where(field, "==", uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as ExamSubmissionDoc));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, "submissions"),
+  );
+}
+
+export async function createExamSubmission(
+  params: Omit<ExamSubmissionDoc, "id" | "submittedAt" | "updatedAt">,
+): Promise<string> {
+  const id = generateShortId("sub");
+  const path = `submissions/${id}`;
+  try {
+    await setDoc(doc(db, "submissions", id), {
+      id,
+      classroomId: params.classroomId,
+      assignmentId: params.assignmentId,
+      studentId: params.studentId,
+      studentName: clampStr(params.studentName, 120),
+      teacherId: params.teacherId,
+      subjectId: clampStr(params.subjectId, 40),
+      title: clampStr(params.title, 200),
+      answersMap: params.answersMap || {},
+      tfAnswersMap: params.tfAnswersMap || {},
+      shortAnswersMap: params.shortAnswersMap || {},
+      essayExplanation: clampStr(params.essayExplanation, 6000),
+      autoScore10: Math.min(10, Math.max(0, params.autoScore10)),
+      totalQuestions: Math.max(1, params.totalQuestions),
+      correctCount: Math.max(0, params.correctCount),
+      aiGradingStatus: params.aiGradingStatus || "none",
+      ...(params.aiScore10 !== undefined ? { aiScore10: params.aiScore10 } : {}),
+      ...(params.aiFeedback ? { aiFeedback: clampStr(params.aiFeedback, 6000) } : {}),
+      teacherReviewStatus: params.teacherReviewStatus === "requested" ? "requested" : "none",
+      finalScore10: Math.min(10, Math.max(0, params.finalScore10)),
+      submittedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSubmissionByStudent(
+  submissionId: string,
+  updates: {
+    aiGradingStatus?: "none" | "completed";
+    aiScore10?: number;
+    aiFeedback?: string;
+    teacherReviewStatus?: "none" | "requested";
+    essayExplanation?: string;
+  },
+): Promise<void> {
+  const path = `submissions/${submissionId}`;
+  try {
+    const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (updates.aiGradingStatus !== undefined) payload.aiGradingStatus = updates.aiGradingStatus;
+    if (updates.aiScore10 !== undefined) {
+      payload.aiScore10 = Math.min(10, Math.max(0, updates.aiScore10));
+    }
+    if (updates.aiFeedback !== undefined) payload.aiFeedback = clampStr(updates.aiFeedback, 6000);
+    if (updates.teacherReviewStatus !== undefined) {
+      payload.teacherReviewStatus = updates.teacherReviewStatus;
+    }
+    if (updates.essayExplanation !== undefined) {
+      payload.essayExplanation = clampStr(updates.essayExplanation, 6000);
+    }
+    await updateDoc(doc(db, "submissions", submissionId), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function gradeSubmissionByTeacher(
+  submissionId: string,
+  teacherScore10: number,
+  teacherFeedback: string,
+): Promise<void> {
+  const path = `submissions/${submissionId}`;
+  const cleanScore = Math.min(10, Math.max(0, Number(teacherScore10.toFixed(2))));
+  try {
+    await updateDoc(doc(db, "submissions", submissionId), {
+      teacherReviewStatus: "graded",
+      teacherScore10: cleanScore,
+      finalScore10: cleanScore,
+      teacherFeedback: clampStr(teacherFeedback, 4000),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+// =============================================================================
+// 5. STUDENT PERSONAL VAULT & PEER HELP MARKETPLACE
+// =============================================================================
+
+export function subscribePersonalVault(
+  uid: string,
+  onUpdate: (items: PersonalVaultItemDoc[]) => void,
+): Unsubscribe {
+  const q = collection(db, "users", uid, "personalVault");
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as PersonalVaultItemDoc));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/personalVault`),
+  );
+}
+
+export async function savePersonalVaultItem(
+  uid: string,
+  item: Omit<PersonalVaultItemDoc, "id" | "ownerId" | "createdAt" | "updatedAt">,
+): Promise<string> {
+  const id = generateShortId("vault");
+  const path = `users/${uid}/personalVault/${id}`;
+  try {
+    await setDoc(doc(db, path), {
+      id,
+      ownerId: uid,
+      itemType: item.itemType,
+      title: clampStr(item.title, 200),
+      ...(item.questionId ? { questionId: clampStr(item.questionId, 128) } : {}),
+      ...(item.questionIds ? { questionIds: item.questionIds.slice(0, 50) } : {}),
+      note: clampStr(item.note, 2000),
+      mastered: Boolean(item.mastered),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function toggleVaultMastered(
+  uid: string,
+  itemId: string,
+  mastered: boolean,
+): Promise<void> {
+  const path = `users/${uid}/personalVault/${itemId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      mastered,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteVaultItem(uid: string, itemId: string): Promise<void> {
+  const path = `users/${uid}/personalVault/${itemId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeHelpTickets(onUpdate: (tickets: PeerHelpTicketDoc[]) => void): Unsubscribe {
+  const q = query(
+    collection(db, "helpTickets"),
+    where("status", "in", ["open", "in_progress", "resolved"]),
+    limit(60),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as PeerHelpTicketDoc));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, "helpTickets"),
+  );
+}
+
+export async function createHelpTicket(
+  params: Omit<PeerHelpTicketDoc, "id" | "status" | "createdAt" | "updatedAt">,
+): Promise<string> {
+  const id = generateShortId("help");
+  const path = `helpTickets/${id}`;
+  try {
+    await setDoc(doc(db, "helpTickets", id), {
+      id,
+      requesterId: params.requesterId,
+      requesterName: clampStr(params.requesterName, 120),
+      ...(params.classroomId ? { classroomId: clampStr(params.classroomId, 128) } : {}),
+      subjectId: clampStr(params.subjectId, 40),
+      questionId: clampStr(params.questionId, 128),
+      questionContent: clampStr(params.questionContent, 4000),
+      studentAttemptNote: clampStr(params.studentAttemptNote, 2000),
+      targetHelperType: params.targetHelperType || "any",
+      status: "open",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function claimHelpTicket(
+  ticketId: string,
+  helperId: string,
+  helperName: string,
+): Promise<void> {
+  const path = `helpTickets/${ticketId}`;
+  try {
+    await updateDoc(doc(db, "helpTickets", ticketId), {
+      status: "in_progress",
+      assignedHelperId: helperId,
+      assignedHelperName: clampStr(helperName, 120),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function resolveHelpTicket(ticketId: string, helpfulRating = 5): Promise<void> {
+  const path = `helpTickets/${ticketId}`;
+  try {
+    await updateDoc(doc(db, "helpTickets", ticketId), {
+      status: "resolved",
+      helpfulRating: Math.min(5, Math.max(1, helpfulRating)),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeHelpMessages(
+  ticketId: string,
+  onUpdate: (msgs: PeerHelpMessageDoc[]) => void,
+): Unsubscribe {
+  const q = collection(db, "helpTickets", ticketId, "messages");
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as PeerHelpMessageDoc));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, `helpTickets/${ticketId}/messages`),
+  );
+}
+
+export async function sendHelpMessage(params: {
+  ticketId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: "requester" | "helper" | "teacher";
+  content: string;
+}): Promise<void> {
+  const id = generateShortId("hmsg");
+  const path = `helpTickets/${params.ticketId}/messages/${id}`;
+  try {
+    await setDoc(doc(db, path), {
+      id,
+      senderId: params.senderId,
+      senderName: clampStr(params.senderName, 120),
+      senderRole: params.senderRole,
+      content: clampStr(params.content, 4000),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+// =============================================================================
+// 6. PARENT REPORTS (EMAIL / ZALO / MESSENGER)
+// =============================================================================
+
+export async function createParentReport(
+  params: Omit<ParentReportDoc, "id" | "createdAt">,
+): Promise<string> {
+  const id = generateShortId("rep");
+  const path = `parentReports/${id}`;
+  try {
+    await setDoc(doc(db, "parentReports", id), {
+      id,
+      teacherId: params.teacherId,
+      teacherName: clampStr(params.teacherName, 120),
+      classroomId: params.classroomId,
+      classroomName: clampStr(params.classroomName, 160),
+      studentId: params.studentId,
+      studentName: clampStr(params.studentName, 120),
+      academicYear: clampStr(params.academicYear, 24),
+      semester: clampStr(params.semester, 32),
+      avgScore10: Math.min(10, Math.max(0, params.avgScore10)),
+      completedCount: Math.max(0, params.completedCount),
+      strengths: clampStr(params.strengths, 1000),
+      weaknesses: clampStr(params.weaknesses, 1000),
+      teacherComment: clampStr(params.teacherComment, 3000),
+      sentChannels: params.sentChannels.slice(0, 5),
+      createdAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function getParentReportById(reportId: string): Promise<ParentReportDoc | null> {
+  const path = `parentReports/${reportId}`;
+  try {
+    const snap = await getDoc(doc(db, "parentReports", reportId));
+    return snap.exists() ? (snap.data() as ParentReportDoc) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function markReportChannelSent(
+  reportId: string,
+  sentChannels: Array<"email" | "zalo" | "messenger" | "web_link">,
+): Promise<void> {
+  const path = `parentReports/${reportId}`;
+  try {
+    await updateDoc(doc(db, "parentReports", reportId), {
+      sentChannels: sentChannels.slice(0, 5),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}

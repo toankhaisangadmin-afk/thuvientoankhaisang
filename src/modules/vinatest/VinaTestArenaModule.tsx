@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Award,
   BarChart3,
+  BookmarkPlus,
   BookOpen,
   Bot,
   Calculator,
@@ -15,6 +16,7 @@ import {
   Flag,
   Flame,
   GraduationCap,
+  HandHelping,
   History,
   MessageSquare,
   NotebookPen,
@@ -82,6 +84,16 @@ export interface VinaTestArenaProps {
       history: Array<{ role: "user" | "assistant"; text: string }>;
     },
   ) => Promise<string>;
+  /** Bộ đề tự luyện từ Thư viện riêng (Trụ cột 5) */
+  externalCustomExam?: {
+    title: string;
+    questions: MultipleChoiceQuestion[];
+    nonce: number;
+  } | null;
+  /** Lưu nhanh 1 câu hỏi vào Thư viện riêng */
+  onSaveQuestionToVault?: (question: MultipleChoiceQuestion) => void;
+  /** Mở phiếu nhờ bạn giỏi / tình nguyện viên / thầy cô trợ giúp câu hỏi */
+  onRequestPeerHelp?: (question: MultipleChoiceQuestion) => void;
 }
 
 interface AiChatMessage {
@@ -139,6 +151,9 @@ export default function VinaTestArenaModule({
   initialDatabase,
   onDatabaseChange,
   onAskAiTutor,
+  externalCustomExam,
+  onSaveQuestionToVault,
+  onRequestPeerHelp,
 }: VinaTestArenaProps) {
   const defaultGoal: StudyGoalConfig = initialLibrary.defaultStudyGoal || {
     targetExamName: "Kỳ thi Tốt nghiệp THPT & ĐGNL 2027",
@@ -449,6 +464,22 @@ export default function VinaTestArenaModule({
       execMode === "serious_timed" ? 5400 : execMode === "pvp_5q" ? 300 : 0,
     );
   }
+
+  useEffect(() => {
+    if (!externalCustomExam || externalCustomExam.questions.length === 0) return;
+    setActiveQuestions(externalCustomExam.questions);
+    setUserAnswers({});
+    setTfAnswers({});
+    setShortAnswers({});
+    setCheckedQuestionIds({});
+    setFlaggedQuestionIds({});
+    setIsSubmitted(false);
+    setExecutionMode("chill_step");
+    setSelectedMode("topic");
+    setSessionTitle(externalCustomExam.title);
+    setRemainingSeconds(0);
+    setActiveNav("tracks");
+  }, [externalCustomExam?.nonce]);
 
   // Compute score of a single question across all 3 formats (MCQ, True/False 4 statements, Short Answer)
   function scoreQuestion(q: MultipleChoiceQuestion): number {
@@ -2002,8 +2033,28 @@ export default function VinaTestArenaModule({
                     </div>
                   )}
 
-                  {/* Quick action bar: Check 4-step OR Ask Socratic AI anytime */}
+                  {/* Quick action bar: Vault, Peer Help, Check 4-step OR Ask Socratic AI anytime */}
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    {onSaveQuestionToVault && (
+                      <button
+                        type="button"
+                        onClick={() => onSaveQuestionToVault(q)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-100 cursor-pointer"
+                      >
+                        <BookmarkPlus className="h-3.5 w-3.5" />
+                        <span>Lưu vào Thư viện</span>
+                      </button>
+                    )}
+                    {onRequestPeerHelp && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestPeerHelp(q)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        <HandHelping className="h-3.5 w-3.5" />
+                        <span>Nhờ Bạn giỏi / Thầy</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={isAiLoading}

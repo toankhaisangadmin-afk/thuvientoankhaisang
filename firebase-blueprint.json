@@ -1,0 +1,360 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe academic profile and gamification state for students, teachers, and peer volunteers.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "personaMode": { "type": "string", "enum": ["student", "teacher", "volunteer"] },
+        "stars": { "type": "number" },
+        "xp": { "type": "number" },
+        "mentorXp": { "type": "number" },
+        "streakDays": { "type": "number" },
+        "bestStreakDays": { "type": "number" },
+        "freezeTokens": { "type": "number" },
+        "todayStreakStatus": { "type": "string", "enum": ["STREAK", "FREEZE", "NOT_STREAK"] },
+        "strongTopics": { "type": "array", "description": "Up to 10 mastered topic tags for peer-help matching." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "personaMode", "stars", "xp", "mentorXp", "createdAt", "updatedAt"]
+    },
+    "UserPrivateContact": {
+      "title": "UserPrivateContact",
+      "description": "Strictly isolated PII contact record for user and parent notification channels.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "parentEmail": { "type": "string", "maxLength": 200 },
+        "parentZalo": { "type": "string", "maxLength": 60 },
+        "parentMessenger": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "CanonicalQuestion": {
+      "title": "CanonicalQuestion",
+      "description": "Standardized, remixable, and teacher-approved question node with 8-dimension micro-skill metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "topicId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "format": { "type": "string", "enum": ["mcq", "true_false", "short_answer"] },
+        "questionType": { "type": "string", "enum": ["theory", "calculation"] },
+        "difficulty": { "type": "string", "enum": ["nhan_biet", "thong_hieu", "van_dung", "van_dung_cao"] },
+        "grade": { "type": "string", "maxLength": 20 },
+        "chapter": { "type": "string", "maxLength": 200 },
+        "topic": { "type": "string", "maxLength": 200 },
+        "questionCategory": { "type": "string", "maxLength": 200 },
+        "crossTopics": { "type": "array" },
+        "parentQuestionId": { "type": "string", "maxLength": 128 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "options": { "type": "array" },
+        "correctOptionId": { "type": "string", "maxLength": 4 },
+        "statements": { "type": "array" },
+        "shortAnswerValue": { "type": "string", "maxLength": 80 },
+        "explanation": { "type": "string", "maxLength": 12000 },
+        "structuredExplanation": { "type": "object" },
+        "approvalStatus": { "type": "string", "enum": ["draft", "approved"] },
+        "approvedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "subjectId", "format", "questionType", "difficulty", "content", "approvalStatus", "createdAt", "updatedAt"]
+    },
+    "Classroom": {
+      "title": "Classroom",
+      "description": "Teacher-managed classroom organized by academic year and semester.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "code": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "semester": { "type": "string", "enum": ["HK1", "HK2", "Ôn thi THPT"] },
+        "grade": { "type": "number" },
+        "subjects": { "type": "array" },
+        "memberCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "teacherName", "name", "code", "academicYear", "semester", "grade", "memberCount", "createdAt", "updatedAt"]
+    },
+    "ClassCodeLookup": {
+      "title": "ClassCodeLookup",
+      "description": "Exact-match invite code lookup entry pointing to a classroom.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classroomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "className": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "academicYear": { "type": "string", "maxLength": 24 },
+        "semester": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "classroomId", "teacherId", "className", "createdAt"]
+    },
+    "ClassRosterMember": {
+      "title": "ClassRosterMember",
+      "description": "Student enrollment record in a classroom including target group and teacher-accessible parent contact details.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetGroup": { "type": "string", "enum": ["Chính khóa", "Bù lỗ hổng", "Bứt phá 9+"] },
+        "parentEmail": { "type": "string", "maxLength": 200 },
+        "parentZalo": { "type": "string", "maxLength": 60 },
+        "parentMessenger": { "type": "string", "maxLength": 120 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "studentName", "targetGroup", "joinedAt", "updatedAt"]
+    },
+    "EnrolledClassRef": {
+      "title": "EnrolledClassRef",
+      "description": "User's personal index of joined classrooms for efficient listing without cross-collection scans.",
+      "type": "object",
+      "properties": {
+        "classroomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "className": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "code": { "type": "string", "maxLength": 24 },
+        "academicYear": { "type": "string", "maxLength": 24 },
+        "semester": { "type": "string", "maxLength": 32 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classroomId", "className", "joinedAt"]
+    },
+    "ClassAssignment": {
+      "title": "ClassAssignment",
+      "description": "Personalized exam assignment distributed to a classroom or capability group.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classroomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "targetGroup": { "type": "string", "enum": ["all", "Chính khóa", "Bù lỗ hổng", "Bứt phá 9+"] },
+        "questionIds": { "type": "array" },
+        "durationMinutes": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "gradingMode": { "type": "string", "enum": ["auto_only", "hybrid_ai_teacher", "teacher_official"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "classroomId", "teacherId", "title", "subjectId", "targetGroup", "questionIds", "durationMinutes", "gradingMode", "createdAt", "updatedAt"]
+    },
+    "ClassDiscussion": {
+      "title": "ClassDiscussion",
+      "description": "Two-way discussion or anonymous question inside a classroom.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classroomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorAlias": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "isAnonymous": { "type": "boolean" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "classroomId", "authorId", "authorAlias", "isAnonymous", "content", "createdAt"]
+    },
+    "ClassDiscussionReply": {
+      "title": "ClassDiscussionReply",
+      "description": "Reply message inside a classroom discussion thread.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "isTeacher": { "type": "boolean" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "isTeacher", "content", "createdAt"]
+    },
+    "ExamSubmission": {
+      "title": "ExamSubmission",
+      "description": "Student exam submission supporting auto scoring, AI rubric feedback, and official teacher grading.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classroomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "answersMap": { "type": "object" },
+        "tfAnswersMap": { "type": "object" },
+        "shortAnswersMap": { "type": "object" },
+        "essayExplanation": { "type": "string", "maxLength": 6000 },
+        "autoScore10": { "type": "number" },
+        "totalQuestions": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "aiGradingStatus": { "type": "string", "enum": ["none", "completed"] },
+        "aiScore10": { "type": "number" },
+        "aiFeedback": { "type": "string", "maxLength": 6000 },
+        "teacherReviewStatus": { "type": "string", "enum": ["none", "requested", "graded"] },
+        "teacherScore10": { "type": "number" },
+        "teacherFeedback": { "type": "string", "maxLength": 4000 },
+        "finalScore10": { "type": "number" },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "classroomId", "assignmentId", "studentId", "studentName", "teacherId", "subjectId", "title", "autoScore10", "totalQuestions", "correctCount", "aiGradingStatus", "teacherReviewStatus", "finalScore10", "submittedAt", "updatedAt"]
+    },
+    "PersonalVaultItem": {
+      "title": "PersonalVaultItem",
+      "description": "Student's personal question bookmark, mistake notebook, or custom practice deck.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemType": { "type": "string", "enum": ["saved_question", "custom_deck"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "questionId": { "type": "string", "maxLength": 128 },
+        "questionIds": { "type": "array" },
+        "note": { "type": "string", "maxLength": 2000 },
+        "mastered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "itemType", "title", "mastered", "createdAt", "updatedAt"]
+    },
+    "PeerHelpTicket": {
+      "title": "PeerHelpTicket",
+      "description": "Question-scoped help ticket connecting struggling students with high-performing peers, volunteers, or teachers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "classroomId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "questionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "questionContent": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "studentAttemptNote": { "type": "string", "maxLength": 2000 },
+        "targetHelperType": { "type": "string", "enum": ["peer_top", "volunteer", "teacher", "any"] },
+        "assignedHelperId": { "type": "string", "maxLength": 128 },
+        "assignedHelperName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] },
+        "helpfulRating": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requesterId", "requesterName", "subjectId", "questionId", "questionContent", "targetHelperType", "status", "createdAt", "updatedAt"]
+    },
+    "PeerHelpMessage": {
+      "title": "PeerHelpMessage",
+      "description": "Step-by-step guidance message inside a peer help ticket.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "senderRole": { "type": "string", "enum": ["requester", "helper", "teacher"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderId", "senderName", "senderRole", "content", "createdAt"]
+    },
+    "ParentReport": {
+      "title": "ParentReport",
+      "description": "Teacher-generated student progress summary shareable via Email, Zalo, or Messenger without exposing contact PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "classroomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classroomName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "academicYear": { "type": "string", "maxLength": 24 },
+        "semester": { "type": "string", "maxLength": 32 },
+        "avgScore10": { "type": "number" },
+        "completedCount": { "type": "number" },
+        "strengths": { "type": "string", "maxLength": 1000 },
+        "weaknesses": { "type": "string", "maxLength": 1000 },
+        "teacherComment": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "sentChannels": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "teacherName", "classroomId", "classroomName", "studentId", "studentName", "avgScore10", "completedCount", "teacherComment", "sentChannels", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public-safe academic profiles for users."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateContact" },
+      "description": "Owner-only PII contact information."
+    },
+    "/users/{userId}/enrolledClasses/{classroomId}": {
+      "schema": { "$ref": "#/entities/EnrolledClassRef" },
+      "description": "Per-user list of enrolled classrooms."
+    },
+    "/users/{userId}/personalVault/{itemId}": {
+      "schema": { "$ref": "#/entities/PersonalVaultItem" },
+      "description": "Student personal question vault and custom decks."
+    },
+    "/questionBank/{questionId}": {
+      "schema": { "$ref": "#/entities/CanonicalQuestion" },
+      "description": "Shared question bank with draft vs teacher-approved canonical solutions."
+    },
+    "/classCodes/{code}": {
+      "schema": { "$ref": "#/entities/ClassCodeLookup" },
+      "description": "Exact-match classroom invite lookup."
+    },
+    "/classrooms/{classroomId}": {
+      "schema": { "$ref": "#/entities/Classroom" },
+      "description": "Teacher-owned classrooms by academic year and semester."
+    },
+    "/classrooms/{classroomId}/roster/{studentId}": {
+      "schema": { "$ref": "#/entities/ClassRosterMember" },
+      "description": "Classroom student roster with target group and parent contact fields."
+    },
+    "/classrooms/{classroomId}/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/ClassAssignment" },
+      "description": "Personalized exam assignments inside a classroom."
+    },
+    "/classrooms/{classroomId}/discussions/{discussionId}": {
+      "schema": { "$ref": "#/entities/ClassDiscussion" },
+      "description": "Classroom two-way Q&A discussions."
+    },
+    "/classrooms/{classroomId}/discussions/{discussionId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/ClassDiscussionReply" },
+      "description": "Replies on classroom discussions."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/ExamSubmission" },
+      "description": "Student assignment submissions with AI and teacher grading."
+    },
+    "/helpTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/PeerHelpTicket" },
+      "description": "Peer, volunteer, and teacher help tickets."
+    },
+    "/helpTickets/{ticketId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/PeerHelpMessage" },
+      "description": "Messages in a peer help ticket."
+    },
+    "/parentReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ParentReport" },
+      "description": "Teacher-generated student reports shareable by exact report ID."
+    }
+  }
+}
