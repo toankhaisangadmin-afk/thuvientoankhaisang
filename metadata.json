@@ -1,0 +1,8 @@
+{
+  "name": "Toán Khai Sáng — Đấu Trường & Kho Đề 2025–2026",
+  "description": "Nền tảng luyện thi THPT Quốc gia & Đánh giá Năng lực (Toán Khai Sáng x NK-VinaTest x DOL THPT): Phòng thi CBT 3 phần, 2.067 đề thi, Bản đồ vi kỹ năng, Streak 3 trạng thái và Gia sư AI Socratic.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

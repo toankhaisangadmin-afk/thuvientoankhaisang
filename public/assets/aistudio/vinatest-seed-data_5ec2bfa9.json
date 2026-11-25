@@ -1,0 +1,2813 @@
+{
+  "meta": {
+    "sourceApp": "com.nguyenkhuyenapp (NK-VinaTest) + dolthpt.vn (DOL THPT 2025-2026)",
+    "version": "3.0.0-toankhaisang-unified",
+    "exportedAt": "2026-11-24",
+    "description": "Thư viện dữ liệu hợp nhất NK-VinaTest & DOL THPT (Ma trận đề 3 phần 2025-2026, Lời giải 4 bước Socratic/Linear, Bản đồ Chương/Bài Toán 10-11-12, Kho đề PDF/Word & Lớp học ẩn danh)",
+    "totalHarvestedQuestions": 58,
+    "totalCatalogExams": 2067
+  },
+  "defaultStudyGoal": {
+    "targetExamName": "Kỳ thi Tốt nghiệp THPT & ĐGNL 2027",
+    "targetExamDate": "2027-06-11",
+    "targetBlock": "B00 (Toán - Hóa - Sinh) / A00 (Toán - Lý - Hóa)",
+    "targetScore": 9,
+    "currentStreakDays": 3,
+    "bestStreakDays": 14
+  },
+  "starRules": {
+    "initialStars": 10,
+    "referralRewardStars": 20,
+    "mockExamRewards": [
+      {
+        "minScore": 9,
+        "maxScore": 10,
+        "stars": 5,
+        "badge": "Xuất sắc"
+      },
+      {
+        "minScore": 8,
+        "maxScore": 8.99,
+        "stars": 3,
+        "badge": "Giỏi"
+      },
+      {
+        "minScore": 6.5,
+        "maxScore": 7.99,
+        "stars": 2,
+        "badge": "Khá"
+      },
+      {
+        "minScore": 5,
+        "maxScore": 6.49,
+        "stars": 1,
+        "badge": "Đạt"
+      }
+    ],
+    "pvpBattleRewards": {
+      "questionCount": 5,
+      "timeLimitSeconds": 300,
+      "winnerStars": 5,
+      "drawStars": 2,
+      "participantStars": 1
+    }
+  },
+  "tracks": [
+    {
+      "id": "track-y-khoa",
+      "slug": "luyen-thi-y-khoa",
+      "title": "Luyện thi Y Khoa (Khối B00)",
+      "subtitle": "Chuyên sâu Toán - Hóa - Sinh chinh phục các trường Đại học Y Dược",
+      "icon": "microscope",
+      "themeColor": "#10b981",
+      "gradeLevel": 12,
+      "subjects": [
+        "math",
+        "chemistry",
+        "biology"
+      ]
+    },
+    {
+      "id": "track-quan-doi-cong-an",
+      "slug": "luyen-thi-quan-doi-cong-an",
+      "title": "Luyện thi Quân Đội Công An & ĐGNL",
+      "subtitle": "Trọng tâm Toán - Lý - Hóa - Anh & Đánh giá năng lực ĐHQG / ĐGTD Bách Khoa",
+      "icon": "shield",
+      "themeColor": "#f59e0b",
+      "gradeLevel": 12,
+      "subjects": [
+        "math",
+        "physics",
+        "chemistry",
+        "english"
+      ]
+    },
+    {
+      "id": "track-lop-12",
+      "slug": "luyen-thi-lop-12",
+      "title": "Tốt nghiệp THPT 2026 (Ma trận 3 Phần)",
+      "subtitle": "Chuẩn cấu trúc mới Bộ GD&ĐT: Trắc nghiệm 4 lựa chọn + Đúng/Sai 4 ý + Trả lời ngắn",
+      "icon": "graduation-cap",
+      "themeColor": "#ef4444",
+      "gradeLevel": 12,
+      "subjects": [
+        "math",
+        "physics",
+        "chemistry",
+        "biology",
+        "english"
+      ]
+    },
+    {
+      "id": "track-lop-9",
+      "slug": "luyen-thi-lop-9",
+      "title": "Luyện thi Lớp 9 & Nền tảng 10 - 11",
+      "subtitle": "Tuyển sinh vào Lớp 10 chuyên/công lập và nắm chắc gốc Toán - KHTN Lớp 10, 11",
+      "icon": "award",
+      "themeColor": "#8b5cf6",
+      "gradeLevel": 9,
+      "subjects": [
+        "math",
+        "english",
+        "physics",
+        "chemistry"
+      ]
+    }
+  ],
+  "subjects": [
+    {
+      "id": "math",
+      "name": "Toán học",
+      "grade": 12,
+      "icon": "calculator",
+      "color": "#3b82f6",
+      "communityAttempts": 329255,
+      "communityMinutes": 5326636,
+      "topics": [
+        {
+          "id": "math-12-c1",
+          "grade": 12,
+          "chapterCode": "C1",
+          "title": "C1: Ứng dụng đạo hàm để khảo sát và vẽ đồ thị hàm số",
+          "subTopics": [
+            "Tính đơn điệu và cực trị của hàm số",
+            "Giá trị lớn nhất và giá trị nhỏ nhất của hàm số",
+            "Đường tiệm cận của đồ thị hàm số (Ngang, Đứng, Xiên)",
+            "Khảo sát sự biến thiên và vẽ đồ thị hàm số",
+            "Ứng dụng đạo hàm giải bài toán tối ưu thực tế"
+          ],
+          "questionCount": 120,
+          "attemptedCount": 24,
+          "accuracyPct": 82
+        },
+        {
+          "id": "math-12-c2",
+          "grade": 12,
+          "chapterCode": "C2",
+          "title": "C2: Vectơ và hệ trục tọa độ trong không gian",
+          "subTopics": [
+            "Vectơ trong không gian & Các phép toán",
+            "Tọa độ của vectơ và biểu thức tọa độ các phép toán"
+          ],
+          "questionCount": 85,
+          "attemptedCount": 12,
+          "accuracyPct": 75
+        },
+        {
+          "id": "math-12-c3",
+          "grade": 12,
+          "chapterCode": "C3",
+          "title": "C3: Các số đặc trưng đo mức độ phân tán của mẫu số liệu ghép nhóm",
+          "subTopics": [
+            "Khoảng biến thiên và khoảng tứ phân vị",
+            "Phương sai và độ lệch chuẩn của mẫu số liệu ghép nhóm"
+          ],
+          "questionCount": 60,
+          "attemptedCount": 8,
+          "accuracyPct": 88
+        },
+        {
+          "id": "math-12-c4",
+          "grade": 12,
+          "chapterCode": "C4",
+          "title": "C4: Nguyên hàm và Tích phân ứng dụng",
+          "subTopics": [
+            "Nguyên hàm của các hàm số sơ cấp",
+            "Định nghĩa, tính chất và phương pháp tính Tích phân",
+            "Ứng dụng hình học của tích phân tính diện tích & thể tích"
+          ],
+          "questionCount": 110,
+          "attemptedCount": 15,
+          "accuracyPct": 67
+        },
+        {
+          "id": "math-12-c5",
+          "grade": 12,
+          "chapterCode": "C5",
+          "title": "C5: Phương pháp tọa độ trong không gian (Oxyz)",
+          "subTopics": [
+            "Phương trình mặt phẳng",
+            "Phương trình đường thẳng trong không gian",
+            "Công thức tính góc, khoảng cách & Phương trình mặt cầu"
+          ],
+          "questionCount": 130,
+          "attemptedCount": 10,
+          "accuracyPct": 50
+        },
+        {
+          "id": "math-12-c6",
+          "grade": 12,
+          "chapterCode": "C6",
+          "title": "C6: Xác suất có điều kiện, Xác suất toàn phần & Công thức Bayes",
+          "subTopics": [
+            "Xác suất có điều kiện",
+            "Công thức xác suất toàn phần và công thức Bayes"
+          ],
+          "questionCount": 75,
+          "attemptedCount": 5,
+          "accuracyPct": 40
+        }
+      ]
+    },
+    {
+      "id": "chemistry",
+      "name": "Hóa học",
+      "grade": 12,
+      "icon": "flask-conical",
+      "color": "#8b5cf6",
+      "communityAttempts": 184500,
+      "communityMinutes": 2910000,
+      "topics": [
+        {
+          "id": "chem-12-t1",
+          "grade": 12,
+          "chapterCode": "C1",
+          "title": "C1: Ester - Lipid & Xà phòng, Chất giặt rửa",
+          "questionCount": 90,
+          "attemptedCount": 18,
+          "accuracyPct": 78
+        },
+        {
+          "id": "chem-12-t2",
+          "grade": 12,
+          "chapterCode": "C2",
+          "title": "C2: Carbohydrate (Glucose, Fructose, Saccharose, Tinh bột, Cellulose)",
+          "questionCount": 85,
+          "attemptedCount": 10,
+          "accuracyPct": 80
+        },
+        {
+          "id": "chem-12-t3",
+          "grade": 12,
+          "chapterCode": "C3",
+          "title": "C3: Hợp chất chứa Nitrogen (Amine, Amino acid, Peptide, Protein)",
+          "questionCount": 105,
+          "attemptedCount": 14,
+          "accuracyPct": 71
+        },
+        {
+          "id": "chem-12-t4",
+          "grade": 12,
+          "chapterCode": "C4",
+          "title": "C4: Polymer & Pin điện hóa - Điện phân - Đại cương Kim loại",
+          "questionCount": 115,
+          "attemptedCount": 6,
+          "accuracyPct": 55
+        }
+      ]
+    },
+    {
+      "id": "biology",
+      "name": "Sinh học",
+      "grade": 12,
+      "icon": "sprout",
+      "color": "#eab308",
+      "communityAttempts": 142300,
+      "communityMinutes": 2150000,
+      "topics": [
+        {
+          "id": "bio-12-t1",
+          "grade": 12,
+          "chapterCode": "C1",
+          "title": "C1: Di truyền phân tử & Di truyền nhiễm sắc thể",
+          "questionCount": 100,
+          "attemptedCount": 20,
+          "accuracyPct": 85
+        },
+        {
+          "id": "bio-12-t2",
+          "grade": 12,
+          "chapterCode": "C2",
+          "title": "C2: Quy luật di truyền Mendel, Morgan & Tương tác gen",
+          "questionCount": 110,
+          "attemptedCount": 12,
+          "accuracyPct": 75
+        },
+        {
+          "id": "bio-12-t3",
+          "grade": 12,
+          "chapterCode": "C3",
+          "title": "C3: Di truyền học quần thể & Di truyền học người",
+          "questionCount": 75,
+          "attemptedCount": 5,
+          "accuracyPct": 60
+        },
+        {
+          "id": "bio-12-t4",
+          "grade": 12,
+          "chapterCode": "C4",
+          "title": "C4: Bằng chứng, Cơ chế Tiến hóa & Sinh thái học",
+          "questionCount": 90,
+          "attemptedCount": 8,
+          "accuracyPct": 70
+        }
+      ]
+    },
+    {
+      "id": "physics",
+      "name": "Vật lý",
+      "grade": 12,
+      "icon": "atom",
+      "color": "#06b6d4",
+      "communityAttempts": 198400,
+      "communityMinutes": 3120000,
+      "topics": [
+        {
+          "id": "phys-12-t1",
+          "grade": 12,
+          "chapterCode": "C1",
+          "title": "C1: Vật lý nhiệt (Nội năng, Định luật I Nhiệt động lực học)",
+          "questionCount": 95,
+          "attemptedCount": 15,
+          "accuracyPct": 80
+        },
+        {
+          "id": "phys-12-t2",
+          "grade": 12,
+          "chapterCode": "C2",
+          "title": "C2: Khí lý tưởng & Phương trình trạng thái",
+          "questionCount": 110,
+          "attemptedCount": 10,
+          "accuracyPct": 72
+        },
+        {
+          "id": "phys-12-t3",
+          "grade": 12,
+          "chapterCode": "C3",
+          "title": "C3: Từ trường & Cảm ứng điện từ",
+          "questionCount": 125,
+          "attemptedCount": 9,
+          "accuracyPct": 64
+        },
+        {
+          "id": "phys-12-t4",
+          "grade": 12,
+          "chapterCode": "C4",
+          "title": "C4: Vật lý hạt nhân & Phóng xạ",
+          "questionCount": 90,
+          "attemptedCount": 6,
+          "accuracyPct": 58
+        }
+      ]
+    },
+    {
+      "id": "english",
+      "name": "Tiếng Anh",
+      "grade": 12,
+      "icon": "languages",
+      "color": "#ec4899",
+      "communityAttempts": 276900,
+      "communityMinutes": 4180000,
+      "topics": [
+        {
+          "id": "eng-12-t1",
+          "grade": 12,
+          "chapterCode": "P1",
+          "title": "P1: Đọc điền Thông báo & Tờ rơi (Notice & Leaflet Completion)",
+          "questionCount": 120,
+          "attemptedCount": 25,
+          "accuracyPct": 84
+        },
+        {
+          "id": "eng-12-t2",
+          "grade": 12,
+          "chapterCode": "P2",
+          "title": "P2: Sắp xếp Hội thoại, Lá thư & Đoạn văn (Sentence Arrangement - Linearthinking)",
+          "questionCount": 110,
+          "attemptedCount": 20,
+          "accuracyPct": 90
+        },
+        {
+          "id": "eng-12-t3",
+          "grade": 12,
+          "chapterCode": "P3",
+          "title": "P3: Đọc hiểu Đoạn văn 8 câu & 10 câu (Reading Comprehension)",
+          "questionCount": 150,
+          "attemptedCount": 18,
+          "accuracyPct": 76
+        }
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "id": "dol-685fccc9119b1936e45370c2",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "nhan_biet",
+      "grade": "GRADE_12",
+      "chapter": "phương pháp tọa độ trong không gian",
+      "topic": "phương trình đường thẳng trong không gian",
+      "questionCategory": "phương trình đường thẳng",
+      "content": "Trong không gian với hệ tọa độ $Oxyz$, cho đường thẳng $d: \\dfrac{x - 3}{4} = \\dfrac{y + 2}{-5} = \\dfrac{z - 1}{2}$. Vecto nào sau đây là một vecto chỉ phương của đường thẳng $d$?",
+      "options": [
+        {
+          "id": "A",
+          "text": "$\\vec{{v_4}}=(3;2;1)$"
+        },
+        {
+          "id": "B",
+          "text": "$\\vec{{v_2}}=(4;-5;2)$"
+        },
+        {
+          "id": "C",
+          "text": "$\\vec{{v_1}}=(3;-2;1)$"
+        },
+        {
+          "id": "D",
+          "text": "$\\vec{{v_3}}=(4;5;2)$"
+        }
+      ],
+      "correctOptionId": "B",
+      "explanation": "😎 Cùng DOL xem qua cách giải câu này nhé!\n**📃 Thông tin đề bài cho:**\n• Hệ tọa độ không gian $Oxyz$.\n• Đường thẳng $d$ có phương trình dạng đối xứng:  \n$\\dfrac{x - 3}{4} = \\dfrac{y + 2}{-5} = \\dfrac{z - 1}{2}.$\n\n**❓ Hiểu câu hỏi:**\n• Câu hỏi yêu cầu tìm *vectơ chỉ phương* của đường thẳng $d$.\n• Biết rằng trong phương trình dạng đối xứng  \n$\\dfrac{x - x_0}{a} = \\dfrac{y - y_0}{b} = \\dfrac{z - z_0}{c},$  \nvectơ chỉ phương là $\\vec v = (a;\\,b;\\,c)\\,.$\n\n**🔎 Hướng dẫn cách làm:**\n• Nhận diện dạng đối xứng:  \n$\\dfrac{x - 3}{4} = \\dfrac{y + 2}{-5} = \\dfrac{z - 1}{2}$  \ncho thấy $a = 4,\\; b = -5,\\; c = 2\\,.$\n• Suy ra vectơ chỉ phương của $d$ là  \n$\\vec v = (4;\\,-5;\\,2)\\,.$\n• Đối chiếu với các đáp án cho sẵn:  \n• Đáp án B: $\\vec{v_2} = (4;\\,-5;\\,2)$ hoàn toàn trùng khớp.\n• Các phương án còn lại không đúng vì không khớp với bộ số $(4,\\,-5,\\,2)$.\n\n**✅ Đáp án:** $\\vec{v_2} = (4;\\,-5;\\,2)$\n**❌ Các đáp án khác:**\n• A: $\\vec{v_4}=(3;\\,2;\\,1)$ sai vì không trùng với $(4,\\,-5,\\,2)\\,.$\n• C: $\\vec{v_1}=(3;\\,-2;\\,1)$ sai vì thành phần không khớp.\n• D: $\\vec{v_3}=(4;\\,5;\\,2)$ sai vì dấu của thành phần thứ hai ngược lại.",
+      "structuredExplanation": {
+        "givenInfo": "• Hệ tọa độ không gian $Oxyz$.\n• Đường thẳng $d$ có phương trình dạng đối xứng:  \n$\\dfrac{x - 3}{4} = \\dfrac{y + 2}{-5} = \\dfrac{z - 1}{2}.$",
+        "conceptHint": "• Câu hỏi yêu cầu tìm *vectơ chỉ phương* của đường thẳng $d$.\n• Biết rằng trong phương trình dạng đối xứng  \n$\\dfrac{x - x_0}{a} = \\dfrac{y - y_0}{b} = \\dfrac{z - z_0}{c},$  \nvectơ chỉ phương là $\\vec v = (a;\\,b;\\,c)\\,.$",
+        "stepByStep": "• Nhận diện dạng đối xứng:  \n$\\dfrac{x - 3}{4} = \\dfrac{y + 2}{-5} = \\dfrac{z - 1}{2}$  \ncho thấy $a = 4,\\; b = -5,\\; c = 2\\,.$\n• Suy ra vectơ chỉ phương của $d$ là  \n$\\vec v = (4;\\,-5;\\,2)\\,.$\n• Đối chiếu với các đáp án cho sẵn:  \n• Đáp án B: $\\vec{v_2} = (4;\\,-5;\\,2)$ hoàn toàn trùng khớp.\n• Các phương án còn lại không đúng vì không khớp với bộ số $(4,\\,-5,\\,2)$.",
+        "commonTrap": "• A: $\\vec{v_4}=(3;\\,2;\\,1)$ sai vì không trùng với $(4,\\,-5,\\,2)\\,.$\n• C: $\\vec{v_1}=(3;\\,-2;\\,1)$ sai vì thành phần không khớp.\n• D: $\\vec{v_3}=(4;\\,5;\\,2)$ sai vì dấu của thành phần thứ hai ngược lại."
+      }
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370c3",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "nhan_biet",
+      "grade": "GRADE_11",
+      "chapter": "quan hệ song song trong không gian",
+      "topic": "đường thẳng và mặt phẳng song song",
+      "questionCategory": "đường thẳng song song với mặt phẳng",
+      "imageUrl": "https://media.dolenglish.vn/PUBLIC/FROM_URL/18UKReBcS-5T63DTcjVG0EgHr7pXMd6jx_2025-06-28110649.png",
+      "content": "Cho hình hộp $ABCD.A'B'C'D'$ (xem hình dưới). Đường thẳng $AB$ song song với mặt phẳng nào sau đây?",
+      "options": [
+        {
+          "id": "A",
+          "text": "$(A'B'C'D')$"
+        },
+        {
+          "id": "B",
+          "text": "$(CC'A'A)$"
+        },
+        {
+          "id": "C",
+          "text": "$(BB'C'C)$"
+        },
+        {
+          "id": "D",
+          "text": "$(AA'D'D)$"
+        }
+      ],
+      "correctOptionId": "A",
+      "explanation": "$65"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370c4",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "calculation",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_11",
+      "chapter": "hàm số mũ và hàm số lôgarit",
+      "topic": "phương trình, bất phương trình mũ và lôgarit",
+      "questionCategory": "phương trình lôgarit",
+      "content": "Nghiệm của phương trình $\\log_3(2x - 1) = 2$ là",
+      "options": [
+        {
+          "id": "A",
+          "text": "$x=\\dfrac{5}{2}$"
+        },
+        {
+          "id": "B",
+          "text": "$x=4$"
+        },
+        {
+          "id": "C",
+          "text": "$x=5$"
+        },
+        {
+          "id": "D",
+          "text": "$x=\\frac{7}{2}$"
+        }
+      ],
+      "correctOptionId": "C",
+      "explanation": "$66"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370c5",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_11",
+      "chapter": "dãy số. cấp số cộng và cấp số nhân",
+      "topic": "cấp số cộng",
+      "questionCategory": "số hạng tổng quát của cấp số cộng",
+      "content": "Cho cấp số cộng $(u_n)$ có $u_1 = 4$ và công sai $d = -3$. Giá trị của $u_5$ bằng",
+      "options": [
+        {
+          "id": "A",
+          "text": "$-11$"
+        },
+        {
+          "id": "B",
+          "text": "$-8$"
+        },
+        {
+          "id": "C",
+          "text": "$19$"
+        },
+        {
+          "id": "D",
+          "text": "$16$"
+        }
+      ],
+      "correctOptionId": "B",
+      "explanation": "$67"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370c6",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "calculation",
+      "difficulty": "nhan_biet",
+      "grade": "GRADE_11",
+      "chapter": "hàm số lượng giác và phương trình lượng giác",
+      "topic": "phương trình lượng giác cơ bản",
+      "questionCategory": "phương trình sinx=m",
+      "content": "Tập nghiệm của phương trình $\\sin x = 0$ là",
+      "options": [
+        {
+          "id": "A",
+          "text": "$S = \\left\\{\\dfrac{\\pi}{2} + k\\pi | k \\in \\mathbb{Z}\\right\\}$"
+        },
+        {
+          "id": "B",
+          "text": "$S = \\{k\\pi | k \\in \\mathbb{Z}\\}$"
+        },
+        {
+          "id": "C",
+          "text": "$S = \\left\\{\\dfrac{\\pi}{2} + k2\\pi | k \\in \\mathbb{Z}\\right\\}$"
+        },
+        {
+          "id": "D",
+          "text": "$S = \\{k2\\pi | k \\in \\mathbb{Z}\\}$"
+        }
+      ],
+      "correctOptionId": "B",
+      "explanation": "$68"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370c7",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "nhan_biet",
+      "grade": "GRADE_12",
+      "chapter": "vectơ và hệ trục tọa độ trong không gian",
+      "topic": "vectơ trong không gian",
+      "questionCategory": "tổng và hiệu của hai vectơ trong không gian",
+      "imageUrl": "https://media.dolenglish.vn/PUBLIC/FROM_URL/14qUy07hOL1yAsvApHXUzq0AXoUIo3b0o_2025-06-28110649.png",
+      "content": "Cho hình lăng trụ $ABC.A'B'C'$ (xem hình dưới). Phát biểu nào sau đây là đúng?",
+      "options": [
+        {
+          "id": "A",
+          "text": "$\\overrightarrow{BA} + \\overrightarrow{A'C'} = \\overrightarrow{BC'}$"
+        },
+        {
+          "id": "B",
+          "text": "$\\overrightarrow{BA} + \\overrightarrow{A'C'} = \\overrightarrow{BC}$"
+        },
+        {
+          "id": "C",
+          "text": "$\\overrightarrow{BA} + \\overrightarrow{A'C'} = \\overrightarrow{A'A}$"
+        },
+        {
+          "id": "D",
+          "text": "$\\overrightarrow{BA} + \\overrightarrow{A'C'} = \\overrightarrow{C'B'}$"
+        }
+      ],
+      "correctOptionId": "B",
+      "explanation": "$6a"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370c8",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "các số đặc trưng đo mức độ phân tán cho mẫu số liệu ghép nhóm",
+      "topic": "khoảng biến thiên và khoảng tứ phân vị",
+      "questionCategory": "khoảng tứ phân vị",
+      "imageUrl": "https://media.dolenglish.vn/PUBLIC/FROM_URL/1X5EdynKAUJVLSTaBWFU2gSszDFABXtPh_2025-06-28110649.png",
+      "content": "Một người chia thời lượng (đơn vị: giây) thực hiện các cuộc gọi điện thoại của mình trong một tuần thành sáu nhóm và lập bảng tần số ghép nhóm như sau. Tứ phân vị thứ ba $Q_3$ của mẫu số liệu ghép nhóm trên bằng",
+      "options": [
+        {
+          "id": "A",
+          "text": "$140$"
+        },
+        {
+          "id": "B",
+          "text": "$135$"
+        },
+        {
+          "id": "C",
+          "text": "$145$"
+        },
+        {
+          "id": "D",
+          "text": "$130$"
+        }
+      ],
+      "correctOptionId": "B",
+      "explanation": "$6c"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370c9",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "phương pháp tọa độ trong không gian",
+      "topic": "phương trình mặt phẳng",
+      "questionCategory": "lập phương trình tổng quát của mặt phẳng",
+      "content": "Trong không gian với hệ tọa độ $Oxyz$, mặt phẳng đi qua điểm $A(2;1;2)$ và nhận $(3;2;-1)$ làm một vecto pháp tuyến có phương trình là",
+      "options": [
+        {
+          "id": "A",
+          "text": "$3(x + 2) + 2(y + 1) - (z - 4) = 0$"
+        },
+        {
+          "id": "B",
+          "text": "$2(x + 3) + (y + 2) - 4(z - 1) = 0$"
+        },
+        {
+          "id": "C",
+          "text": "$2(x - 3) + (y - 2) - 4(z + 1) = 0$"
+        },
+        {
+          "id": "D",
+          "text": "$3(x - 2) + 2(y - 1) - (z + 4) = 0$"
+        }
+      ],
+      "correctOptionId": "D",
+      "explanation": "$6d"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370ca",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_11",
+      "chapter": "quan hệ vuông góc trong không gian",
+      "topic": "thể tích",
+      "questionCategory": "thể tích",
+      "content": "$6e",
+      "options": [
+        {
+          "id": "A",
+          "text": "$30$"
+        },
+        {
+          "id": "B",
+          "text": "$60$"
+        },
+        {
+          "id": "C",
+          "text": "$10$"
+        },
+        {
+          "id": "D",
+          "text": "$20$"
+        }
+      ],
+      "correctOptionId": "C",
+      "explanation": "$6f"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370cb",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "nhan_biet",
+      "grade": "GRADE_12",
+      "chapter": "nguyên hàm và tích phân",
+      "topic": "nguyên hàm",
+      "questionCategory": "nguyên hàm của một số hàm số thường gặp",
+      "content": "Họ nguyên hàm của hàm số $f(x) = 3x^2$ là",
+      "options": [
+        {
+          "id": "A",
+          "text": "$3x^3 + C$"
+        },
+        {
+          "id": "B",
+          "text": "$2x^3 + C$"
+        },
+        {
+          "id": "C",
+          "text": "$\\frac{1}{3}x^3 + C$"
+        },
+        {
+          "id": "D",
+          "text": "$\\dfrac{1}{2}x^3 + C$"
+        }
+      ],
+      "correctOptionId": "C",
+      "explanation": "$70"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370cc",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "nhan_biet",
+      "grade": "GRADE_12",
+      "chapter": "ứng dụng đạo hàm để khảo sát hàm số và vẽ đồ thị hàm số",
+      "topic": "đường tiệm cận của đồ thị hàm số",
+      "questionCategory": "đường tiệm cận đứng",
+      "imageUrl": "https://media.dolenglish.vn/PUBLIC/FROM_URL/1ySrRu-iZBYChPi_ixRyJjtVuTQBPuBzO_2025-06-28110649.png",
+      "content": "Cho hàm số $y = \\dfrac{ax + b}{cx + d} \\ (ad - bc \\ne 0)$ có đồ thị như hình dưới. Đường tiệm cận đứng của đồ thị hàm số đó có phương trình là",
+      "options": [
+        {
+          "id": "A",
+          "text": "$y = -1$"
+        },
+        {
+          "id": "B",
+          "text": "$y = 2$"
+        },
+        {
+          "id": "C",
+          "text": "$x = 2$"
+        },
+        {
+          "id": "D",
+          "text": "$x = -1$"
+        }
+      ],
+      "correctOptionId": "D",
+      "explanation": "$72"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370cd",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "nguyên hàm và tích phân",
+      "topic": "ứng dụng hình học của tích phân",
+      "questionCategory": "ứng dụng tích phân để tính diện tích hình phẳng",
+      "content": "Trong mặt phẳng với hệ tọa độ $Oxy$, diện tích $S$ của hình phẳng giới hạn bởi đồ thị của hàm số $y = 2x - 3$, trục hoành và hai đường thẳng $x = 1, x = 2$ được xác định bằng công thức",
+      "options": [
+        {
+          "id": "A",
+          "text": "$S = |\\int_1^2 (2x - 3)| dx$"
+        },
+        {
+          "id": "B",
+          "text": "$S = \\int_1^2 |2x - 3| dx$"
+        },
+        {
+          "id": "C",
+          "text": "$S = \\pi \\int_1^2 |2x - 3| dx$"
+        },
+        {
+          "id": "D",
+          "text": "$S = \\pi \\int_1^2 (2x - 3)^2 dx$"
+        }
+      ],
+      "correctOptionId": "B",
+      "explanation": "$73"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370ce",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "true_false",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_11",
+      "chapter": "hàm số mũ và hàm số lôgarit",
+      "topic": "bài tập cuối chương vi",
+      "questionCategory": "bài tập cuối chương 6",
+      "content": "$74",
+      "statements": [
+        {
+          "id": "a",
+          "text": "$g(t) = kt + C \\quad (t \\ge 0)$ với $C$ là một hằng số xác định.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "nguyên hàm và tích phân",
+          "topic": "nguyên hàm",
+          "questionCategory": "nguyên hàm của một hàm số",
+          "difficulty": "thong_hieu",
+          "explanation": "$75"
+        },
+        {
+          "id": "b",
+          "text": "$k =- \\dfrac{\\ln 2}{3}$",
+          "isTrue": false,
+          "grade": "GRADE_11",
+          "chapter": "hàm số mũ và hàm số lôgarit",
+          "topic": "hàm số mũ và hàm số lôgarit",
+          "questionCategory": "hàm số mũ",
+          "difficulty": "thong_hieu",
+          "explanation": "$76"
+        },
+        {
+          "id": "c",
+          "text": "$C = 4 \\ln 2$",
+          "isTrue": false,
+          "grade": "GRADE_11",
+          "chapter": "hàm số mũ và hàm số lôgarit",
+          "topic": "hàm số mũ và hàm số lôgarit",
+          "questionCategory": "hàm số mũ",
+          "difficulty": "van_dung",
+          "explanation": "$77"
+        },
+        {
+          "id": "d",
+          "text": "Nồng độ thuốc tồn dư trong nước tại thời điểm $t = 28$ (ngày) kể từ lúc sử dụng thuốc nhnhỏ hơn $0{,}2 \\, \\text{mg/lít}$.",
+          "isTrue": true,
+          "grade": "GRADE_11",
+          "chapter": "hàm số mũ và hàm số lôgarit",
+          "topic": "hàm số mũ và hàm số lôgarit",
+          "questionCategory": "hàm số mũ",
+          "difficulty": "van_dung",
+          "explanation": "$78"
+        }
+      ],
+      "explanation": "Ý a) [ĐÚNG - nguyên hàm]: $75\n\nÝ b) [SAI - hàm số mũ và hàm số lôgarit]: $76\n\nÝ c) [SAI - hàm số mũ và hàm số lôgarit]: $77\n\nÝ d) [ĐÚNG - hàm số mũ và hàm số lôgarit]: $78"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370cf",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "true_false",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_12",
+      "chapter": "ứng dụng đạo hàm để khảo sát hàm số và vẽ đồ thị hàm số",
+      "topic": "bài tập cuối chương i",
+      "questionCategory": "bài tập cuối chương 1",
+      "content": "Cho hàm số $f(x) = x^3 - 48x - 8$.",
+      "statements": [
+        {
+          "id": "a",
+          "text": "Hàm số đã cho có đạo hàm là $f'(x) = 3x^2 - 48$",
+          "isTrue": true,
+          "grade": "GRADE_11",
+          "chapter": "đạo hàm",
+          "topic": "các quy tắc tính đạo hàm.",
+          "questionCategory": "đạo hàm của tổng, hiệu, tích, thương",
+          "difficulty": "thong_hieu",
+          "explanation": "$79"
+        },
+        {
+          "id": "b",
+          "text": "Phương trình $f'(x) = 0$ có tập nghiệm là $S = {4}$",
+          "isTrue": false,
+          "grade": "GRADE_11",
+          "chapter": "đạo hàm",
+          "topic": "các quy tắc tính đạo hàm.",
+          "questionCategory": "đạo hàm của một số hàm số thường gặp",
+          "difficulty": "thong_hieu",
+          "explanation": "$7a"
+        },
+        {
+          "id": "c",
+          "text": "$f(4) = 248$",
+          "isTrue": false,
+          "grade": "GRADE_12",
+          "chapter": "ứng dụng đạo hàm để khảo sát hàm số và vẽ đồ thị hàm số",
+          "topic": "bài tập cuối chương i",
+          "questionCategory": "bài tập cuối chương 1",
+          "difficulty": "thong_hieu",
+          "explanation": "$7b"
+        },
+        {
+          "id": "d",
+          "text": "Giá trị lớn nhất của hàm số $f(x)$ trên đoạn $[-4;4]$ bằng 248.",
+          "isTrue": false,
+          "grade": "GRADE_12",
+          "chapter": "ứng dụng đạo hàm để khảo sát hàm số và vẽ đồ thị hàm số",
+          "topic": "giá trị lớn nhất và giá trị nhỏ nhất của hàm số",
+          "questionCategory": "cách tìm giá trị lớn nhất và giá trị nhỏ nhất của hàm số trên một đoạn",
+          "difficulty": "van_dung",
+          "explanation": "$7c"
+        }
+      ],
+      "explanation": "Ý a) [ĐÚNG - các quy tắc tính đạo hàm.]: $79\n\nÝ b) [SAI - các quy tắc tính đạo hàm.]: $7a\n\nÝ c) [SAI - bài tập cuối chương i]: $7b\n\nÝ d) [SAI - giá trị lớn nhất và giá trị nhỏ nhất của hàm số]: $7c"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370d0",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "true_false",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_12",
+      "chapter": "xác suất có điều kiện",
+      "topic": "bài tập cuối chương vi",
+      "questionCategory": "bài tập cuối chương 6",
+      "content": "Một phần mềm nhận dạng tin nhắn quảng cáo trên điện thoại bằng cách dựa theo từ khóa để đánh dấu một số tin nhắn được gửi đến. Qua một thời gian dài sử dụng, người ta thấy rằng trong số tất cả các tin nhắn gửi đến, có $10\\%$ số tin nhắn bị đánh dấu. Trong số các tin nhắn bị đánh dấu, có $10\\%$ số tin nhắn không phải là quảng cáo. Trong số các tin nhắn không bị đánh dấu, có $10\\%$ tin nhắn là quảng cáo. \nChọn ngẫu nhiên một tin nhắn được gửi đến điện thoại.",
+      "statements": [
+        {
+          "id": "a",
+          "text": "Xác suất để tin nhắn đó không bị đánh dấu bằng $0,9$.",
+          "isTrue": true,
+          "grade": "GRADE_11",
+          "chapter": "các quy tắc tính xác suất",
+          "topic": "công thức cộng xác suất",
+          "questionCategory": "công thức cộng xác suất cho hai biến cố xung khắc",
+          "difficulty": "thong_hieu",
+          "explanation": "$7d"
+        },
+        {
+          "id": "b",
+          "text": "Xác suất để tin nhắn đó không phải là quảng cáo, biết rằng nó không bị đánh dấu, bằng $0,8$.",
+          "isTrue": false,
+          "grade": "GRADE_12",
+          "chapter": "xác suất có điều kiện",
+          "topic": "xác suất có điều kiện",
+          "questionCategory": "xác suất có điều kiện",
+          "difficulty": "van_dung",
+          "explanation": "$7e"
+        },
+        {
+          "id": "c",
+          "text": "Xác suất để tin nhắn đó không phải là quảng cáo bằng $0,82$.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "xác suất có điều kiện",
+          "topic": "công thức xác suất toàn phần và công thức bayes",
+          "questionCategory": "công thức xác suất toàn phần",
+          "difficulty": "van_dung",
+          "explanation": "$7f"
+        },
+        {
+          "id": "d",
+          "text": "Xác suất để tin nhắn đó không bị đánh dấu, biết rằng nó không phải là quảng cáo, lớn hơn $0,95$.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "xác suất có điều kiện",
+          "topic": "xác suất có điều kiện",
+          "questionCategory": "xác suất có điều kiện",
+          "difficulty": "van_dung",
+          "explanation": "$80"
+        }
+      ],
+      "explanation": "Ý a) [ĐÚNG - công thức cộng xác suất]: $7d\n\nÝ b) [SAI - xác suất có điều kiện]: $7e\n\nÝ c) [ĐÚNG - công thức xác suất toàn phần và công thức bayes]: $7f\n\nÝ d) [ĐÚNG - xác suất có điều kiện]: $80"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370d1",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "true_false",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_12",
+      "chapter": "nguyên hàm và tích phân",
+      "topic": "bài tập cuối chương iv",
+      "questionCategory": "bài tập cuối chương 4",
+      "content": "$81",
+      "statements": [
+        {
+          "id": "a",
+          "text": "$a=\\cos 60^{\\circ}$",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "vectơ và hệ trục tọa độ trong không gian",
+          "topic": "bài tập cuối chương ii",
+          "questionCategory": "bài tập cuối chương 2",
+          "difficulty": "thong_hieu",
+          "explanation": "$82"
+        },
+        {
+          "id": "b",
+          "text": "Phương trình đường thẳng $AB$ là $\\dfrac{x - 4}{1} = \\dfrac{y - 4}{1} = \\dfrac{z}{2}$",
+          "isTrue": false,
+          "grade": "GRADE_12",
+          "chapter": "phương pháp tọa độ trong không gian",
+          "topic": "phương trình đường thẳng trong không gian",
+          "questionCategory": "phương trình đường thẳng",
+          "difficulty": "thong_hieu",
+          "explanation": "$83"
+        },
+        {
+          "id": "c",
+          "text": "$\\beta = 2$",
+          "isTrue": false,
+          "grade": "GRADE_12",
+          "chapter": "nguyên hàm và tích phân",
+          "topic": "tích phân",
+          "questionCategory": "tính chất của tích phân",
+          "difficulty": "van_dung",
+          "explanation": "$84"
+        },
+        {
+          "id": "d",
+          "text": "Giá sử tại sau 5 giây kể từ thời điểm ban đầu, vật đến điểm $B(x_B, y_B, z_B)$. Khi đó $x_B = 779$.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "nguyên hàm và tích phân",
+          "topic": "tích phân",
+          "questionCategory": "tính chất của tích phân",
+          "difficulty": "van_dung",
+          "explanation": "$85"
+        }
+      ],
+      "explanation": "Ý a) [ĐÚNG - bài tập cuối chương ii]: $82\n\nÝ b) [SAI - phương trình đường thẳng trong không gian]: $83\n\nÝ c) [SAI - tích phân]: $84\n\nÝ d) [ĐÚNG - tích phân]: $85"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370d2",
+      "subjectId": "math",
+      "topicId": "math-12-c4",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_12",
+      "chapter": "ứng dụng đạo hàm để khảo sát hàm số và vẽ đồ thị hàm số",
+      "topic": "ứng dụng đạo hàm để giải quyết một số vấn đề liên quan đến thực tiễn",
+      "questionCategory": "một vài bài toán tối ưu hóa đơn giản",
+      "content": "Nếu một doanh nghiệp sản xuất $x$ sản phẩm trong một tháng ($x \\in \\mathbb{N}^*, 1 \\le x \\le 4500$) thì doanh thu nhận được khi bán hết số sản phẩm đó là $F(x) = -0{,}01x^2 + 350x$ (nghìn đồng), trong khi chi phí sản xuất bình quân cho mỗi sản phẩm là $G(x) = \\dfrac{30000}{x} + 260$ (nghìn đồng). Giả sử số sản phẩm sản xuất ra luôn được bán hết. Trong một tháng, doanh nghiệp đó nên sản xuất ít nhất bao nhiêu sản phẩm để lợi nhuận thu được lớn hơn 100 triệu đồng?",
+      "shortAnswerValue": "1808",
+      "explanation": "$86"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370d3",
+      "subjectId": "math",
+      "topicId": "math-12-c4",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_11",
+      "chapter": "các quy tắc tính xác suất",
+      "topic": "bài tập cuối chương viii",
+      "questionCategory": "bài tập cuối chương 8",
+      "content": "$87",
+      "shortAnswerValue": "2016",
+      "explanation": "$88"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370d4",
+      "subjectId": "math",
+      "topicId": "math-12-c4",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "van_dung_cao",
+      "grade": "GRADE_11",
+      "chapter": "các quy tắc tính xác suất",
+      "topic": "bài tập cuối chương viii",
+      "questionCategory": "bài tập cuối chương 8",
+      "imageUrl": "https://media.dolenglish.vn/PUBLIC/FROM_URL/1LAZw7SDGErmRqh6ygZe2u_sxIk_Ns2rg_2025-06-28110649.png",
+      "content": "$89",
+      "shortAnswerValue": "3780",
+      "explanation": "$8b"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370d5",
+      "subjectId": "math",
+      "topicId": "math-12-c4",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "van_dung_cao",
+      "grade": "GRADE_11",
+      "chapter": "quan hệ vuông góc trong không gian",
+      "topic": "khoảng cách",
+      "questionCategory": "khoảng cách giữa hai đường thẳng chéo nhau",
+      "content": "$8c",
+      "shortAnswerValue": "2,08",
+      "explanation": "$8d"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370d6",
+      "subjectId": "math",
+      "topicId": "math-12-c4",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_10",
+      "chapter": "bất phương trình và hệ bất phương trình bậc nhất hai ẩn",
+      "topic": "hệ bất phương trình bậc nhất hai ẩn",
+      "questionCategory": "ứng dụng của hệ bất phương trình bậc nhất hai ẩn",
+      "content": "Để gây quỹ từ thiện, câu lạc bộ thiện nguyện của một trường THPT tổ chức hoạt động bán hàng với hai mặt hàng là nước chanh và khoai chiên. Câu lạc bộ thiết kế hai thực đơn. Thực đơn 1 có giá $25\\,\\text{nghìn đồng}$, bao gồm hai cốc nước chanh và một túi khoai chiên. Thực đơn 2 có giá $40\\,\\text{nghìn đồng}$, bao gồm ba cốc nước chanh và hai túi khoai chiên. Biết rằng câu lạc bộ chỉ làm được không quá $165$ cốc nước chanh và $100$ túi khoai chiên. Số tiền lớn nhất mà câu lạc bộ có thể thu được sau khi bán hết hàng bằng bao nhiêu nghìn đồng?",
+      "shortAnswerValue": "2150",
+      "explanation": "$8e"
+    },
+    {
+      "id": "dol-685fccc9119b1936e45370d7",
+      "subjectId": "math",
+      "topicId": "math-12-c4",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_11",
+      "chapter": "quan hệ vuông góc trong không gian",
+      "topic": "thể tích",
+      "questionCategory": "thể tích",
+      "imageUrl": "https://media.dolenglish.vn/PUBLIC/FROM_URL/1YQPaUSord0RpQwLDCSKuPXmXuf5BQyDN_2025-06-28110649.png",
+      "content": "$8f",
+      "shortAnswerValue": "95,3",
+      "explanation": "$91"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd63ffb",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "vật lí nhiệt",
+      "topic": "nhiệt nóng chảy riêng",
+      "questionCategory": "lý thuyết: nhiệt nóng chảy riêng",
+      "content": "Trong hệ đơn vị SI, đơn vị của nhiệt nóng chảy riêng là gì?",
+      "options": [
+        {
+          "id": "A",
+          "text": "$\\text{J/}^\\circ\\text{C}$"
+        },
+        {
+          "id": "B",
+          "text": "$\\text{J/(kg·K)}$"
+        },
+        {
+          "id": "C",
+          "text": "$\\text{J/K}$"
+        },
+        {
+          "id": "D",
+          "text": "$\\text{J/kg}$"
+        }
+      ],
+      "correctOptionId": "D",
+      "explanation": "😎 Cùng DOL xem qua cách giải câu này nhé!\n**📃 Thông tin đề bài cho:**\n• Câu hỏi: Trong hệ đơn vị SI, đơn vị của nhiệt nóng chảy riêng là gì?\n• Định nghĩa: nhiệt nóng chảy riêng $l$ là nhiệt lượng $Q$ cần để làm tan chảy khối lượng $m$ ở nhiệt độ chuyển pha.\n• Các lựa chọn đơn vị cho trước:  \n• J/°C\n• J/(kg·K)\n• J/K\n• J/kg\n\n**❓ Hiểu câu hỏi:**\n• *Muốn xác định đơn vị của đại lượng nhiệt nóng chảy riêng*.\n• Cần biết công thức cơ bản của nhiệt nóng chảy riêng:  \n$l = \\frac{Q}{m}$\n• Trong đó $Q$ đo bằng jun (J) và $m$ đo bằng kilôgam (kg).\n\n**🔎 Hướng dẫn cách làm:**\n• Nhớ lại định nghĩa:  \n$l = \\frac{Q}{m}$\n• Xác định đơn vị của mỗi đại lượng:  \n• $Q$ có đơn vị là jun (J)\n• $m$ có đơn vị là kilôgam (kg)\n• Thay vào công thức, ta được đơn vị của $l$ là:  \n$\\frac{\\text{J}}{\\text{kg}}$\n• So sánh với các đáp án được cho, chỉ có J/kg khớp đúng công thức.\n\n**✅ Đáp án:** $\\text{J/kg}$\n**❌ Các đáp án khác:**\n• A. J/°C: đây là đơn vị của nhiệt dung (heat capacity) không chia cho khối lượng.\n• B. J/(kg·K): là đơn vị của nhiệt dung riêng (specific heat capacity), không phải nhiệt nóng chảy riêng.\n• C. J/K: cũng là đơn vị của nhiệt dung, thiếu thành phần khối lượng nên không đúng.",
+      "structuredExplanation": {
+        "givenInfo": "• Câu hỏi: Trong hệ đơn vị SI, đơn vị của nhiệt nóng chảy riêng là gì?\n• Định nghĩa: nhiệt nóng chảy riêng $l$ là nhiệt lượng $Q$ cần để làm tan chảy khối lượng $m$ ở nhiệt độ chuyển pha.\n• Các lựa chọn đơn vị cho trước:  \n• J/°C\n• J/(kg·K)\n• J/K\n• J/kg",
+        "conceptHint": "• *Muốn xác định đơn vị của đại lượng nhiệt nóng chảy riêng*.\n• Cần biết công thức cơ bản của nhiệt nóng chảy riêng:  \n$l = \\frac{Q}{m}$\n• Trong đó $Q$ đo bằng jun (J) và $m$ đo bằng kilôgam (kg).",
+        "stepByStep": "• Nhớ lại định nghĩa:  \n$l = \\frac{Q}{m}$\n• Xác định đơn vị của mỗi đại lượng:  \n• $Q$ có đơn vị là jun (J)\n• $m$ có đơn vị là kilôgam (kg)\n• Thay vào công thức, ta được đơn vị của $l$ là:  \n$\\frac{\\text{J}}{\\text{kg}}$\n• So sánh với các đáp án được cho, chỉ có J/kg khớp đúng công thức.",
+        "commonTrap": "• A. J/°C: đây là đơn vị của nhiệt dung (heat capacity) không chia cho khối lượng.\n• B. J/(kg·K): là đơn vị của nhiệt dung riêng (specific heat capacity), không phải nhiệt nóng chảy riêng.\n• C. J/K: cũng là đơn vị của nhiệt dung, thiếu thành phần khối lượng nên không đúng."
+      }
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd63ffc",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "từ trường",
+      "topic": "từ thông. hiện tượng cảm ứng điện từ",
+      "questionCategory": "lý thuyết: từ thông. hiện tượng cảm ứng điện từ",
+      "content": "Một mặt $M$ (được coi là phẳng) có diện tích $S$, được đặt trong từ trường đều có độ lớn cảm ứng từ là $B$, góc giữa cảm ứng từ và vectơ pháp tuyến của mặt $M$ là $\\alpha$. Từ thông qua mặt $M$ được xác định bởi công thức nào?",
+      "options": [
+        {
+          "id": "A",
+          "text": "$\\Phi=S\\cos\\alpha$"
+        },
+        {
+          "id": "B",
+          "text": "$\\Phi = BS\\sin\\alpha$"
+        },
+        {
+          "id": "C",
+          "text": "$\\Phi = BScos\\alpha$"
+        },
+        {
+          "id": "D",
+          "text": "$\\Phi = BStan\\alpha$"
+        }
+      ],
+      "correctOptionId": "C",
+      "explanation": "$65"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd63ffd",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_12",
+      "chapter": "khí lí tưởng",
+      "topic": "phương trình trạng thái của khí lí tưởng",
+      "questionCategory": "lý thuyết: phương trình trạng thái khí lí tưởng",
+      "content": "Trong quá trình nung nóng đẳng tích một khối khí lí tưởng xác định, điều nào đúng?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Áp suất của khối khí tăng"
+        },
+        {
+          "id": "B",
+          "text": "Khối lượng riêng của khối khí giảm"
+        },
+        {
+          "id": "C",
+          "text": "Áp suất của khối khí giảm"
+        },
+        {
+          "id": "D",
+          "text": "Khối lượng riêng của khối khí tăng"
+        }
+      ],
+      "correctOptionId": "A",
+      "explanation": "$66"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd63ffe",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_12",
+      "chapter": "vật lí nhiệt",
+      "topic": "nhiệt nóng chảy riêng",
+      "questionCategory": "lý thuyết: nhiệt nóng chảy riêng",
+      "content": "Để đúc một vật bằng đồng, cần nung nóng để đồng chuyển từ thể rắn thành thể lỏng. Quá trình này là gì?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Đông đặc"
+        },
+        {
+          "id": "B",
+          "text": "Hóa hơi"
+        },
+        {
+          "id": "C",
+          "text": "Ngưng tụ"
+        },
+        {
+          "id": "D",
+          "text": "Nóng chảy"
+        }
+      ],
+      "correctOptionId": "D",
+      "explanation": "$67"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd63fff",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "vật lí nhiệt",
+      "topic": "nhiệt nóng chảy riêng",
+      "questionCategory": "lý thuyết: nhiệt nóng chảy riêng",
+      "content": "Gọi $Q$ là nhiệt lượng cần thiết để làm một lượng chất có khối lượng $m$ chuyển hoàn toàn từ thể lỏng sang thể khí ở nhiệt độ sôi. Công thức xác định nhiệt hóa hơi riêng của chất này ở nhiệt độ sôi là:",
+      "options": [
+        {
+          "id": "A",
+          "text": "$\\dfrac{2Q}{m}$"
+        },
+        {
+          "id": "B",
+          "text": "$\\dfrac{Q}{m}$"
+        },
+        {
+          "id": "C",
+          "text": "$\\dfrac{Q}{2m}$"
+        },
+        {
+          "id": "D",
+          "text": "$\\dfrac{m}{Q}$"
+        }
+      ],
+      "correctOptionId": "B",
+      "explanation": "$68"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd64000",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "từ trường",
+      "topic": "từ trường",
+      "questionCategory": "lý thuyết: từ trường",
+      "content": "Vật nào sau đây **không gây ra từ trường xung quanh nó**?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Một thanh nam châm thẳng"
+        },
+        {
+          "id": "B",
+          "text": "Một điện tích đứng yên"
+        },
+        {
+          "id": "C",
+          "text": "Một dây dẫn có dòng điện không đổi"
+        },
+        {
+          "id": "D",
+          "text": "Một nam châm chữ U"
+        }
+      ],
+      "correctOptionId": "B",
+      "explanation": "$69"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd64001",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "vật lí nhiệt",
+      "topic": "nội năng. định luật i của nhiệt động lực học",
+      "questionCategory": "lý thuyết: nội năng. định luật i nhiệt động lực học",
+      "content": "Công thức định luật I của nhiệt động lực học là $\\Delta U = A + Q$, với $A$ là kí hiệu công và $Q$ là kí hiệu gì?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Nhiệt dung riêng"
+        },
+        {
+          "id": "B",
+          "text": "Nhiệt lượng"
+        },
+        {
+          "id": "C",
+          "text": "Nhiệt nóng chảy riêng"
+        },
+        {
+          "id": "D",
+          "text": "Nhiệt độ"
+        }
+      ],
+      "correctOptionId": "B",
+      "explanation": "$6a"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd64002",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "khí lí tưởng",
+      "topic": "định luật charles",
+      "questionCategory": "lý thuyết: định luật charles",
+      "content": "Trong quá trình đẳng áp của một khối khí lí tưởng xác định, điều nào sau đây đúng?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Nhiệt độ của khối khí không đổi"
+        },
+        {
+          "id": "B",
+          "text": "Thể tích của khối khí tăng khi nhiệt độ của khối khí giảm"
+        },
+        {
+          "id": "C",
+          "text": "Thể tích của khối khí giảm khi nhiệt độ của khối khí giảm"
+        },
+        {
+          "id": "D",
+          "text": "Thể tích của khối khí không đổi"
+        }
+      ],
+      "correctOptionId": "C",
+      "explanation": "$6b"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd64003",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_12",
+      "chapter": "vật lí nhiệt",
+      "topic": "nội năng. định luật i của nhiệt động lực học",
+      "questionCategory": "lý thuyết: nội năng. định luật i nhiệt động lực học",
+      "content": "Nội năng của một khối khí xác định **không đổi** khi:",
+      "options": [
+        {
+          "id": "A",
+          "text": "Nhiệt độ và thể tích của khối khí không đổi"
+        },
+        {
+          "id": "B",
+          "text": "Thể tích của khối khí không đổi"
+        },
+        {
+          "id": "C",
+          "text": "Khối khí nhận năng lượng nhiệt từ vật khác"
+        },
+        {
+          "id": "D",
+          "text": "Thể tích của khối khí thay đổi"
+        }
+      ],
+      "correctOptionId": "A",
+      "explanation": "$6c"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd64004",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "calculation",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "vật lí hạt nhân",
+      "topic": "cấu trúc hạt nhân",
+      "questionCategory": "lý thuyết: hạt nhân và mô hình nguyên tử",
+      "content": "Thí nghiệm tán xạ hạt alpha của Rutherford là bằng chứng thực nghiệm cho thấy điều gì?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Điện tích dương của nguyên tử được phân bố đều trong nguyên tử"
+        },
+        {
+          "id": "B",
+          "text": "Khối lượng của nguyên tử được phân bố đều trong nguyên tử"
+        },
+        {
+          "id": "C",
+          "text": "Các electron được phân bố đều trong nguyên tử"
+        },
+        {
+          "id": "D",
+          "text": "Điện tích dương của nguyên tử tập trung ở một thể tích rất nhỏ"
+        }
+      ],
+      "correctOptionId": "D",
+      "explanation": "$6d"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd64005",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "vật lí nhiệt",
+      "topic": "nhiệt độ. thang nhiệt độ - nhiệt kế",
+      "questionCategory": "lý thuyết: thang nhiệt độ",
+      "content": "Sự truyền năng lượng nhiệt giữa hai vật được đặt tiếp xúc với nhau chỉ xảy ra khi chúng khác nhau về đại lượng nào?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Thế năng"
+        },
+        {
+          "id": "B",
+          "text": "Thể tích"
+        },
+        {
+          "id": "C",
+          "text": "Nhiệt độ"
+        },
+        {
+          "id": "D",
+          "text": "Khối lượng"
+        }
+      ],
+      "correctOptionId": "C",
+      "explanation": "$6e"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd64006",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "vật lí hạt nhân",
+      "topic": "phản ứng hạt nhân và năng lượng liên kết",
+      "questionCategory": "lý thuyết: năng lượng liên kết & phản ứng hạt nhân",
+      "content": "Hạt nhân càng bền vững nếu:",
+      "options": [
+        {
+          "id": "A",
+          "text": "Điện tích của hạt nhân càng lớn"
+        },
+        {
+          "id": "B",
+          "text": "Độ hụt khối của hạt nhân càng lớn"
+        },
+        {
+          "id": "C",
+          "text": "Năng lượng liên kết của hạt nhân càng lớn"
+        },
+        {
+          "id": "D",
+          "text": "Năng lượng liên kết riêng của hạt nhân càng lớn"
+        }
+      ],
+      "correctOptionId": "D",
+      "explanation": "$6f"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd64007",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "khí lí tưởng",
+      "topic": "mô hình động học phân tử chất khí",
+      "questionCategory": "lý thuyết: thuyết động học phân tử chất khí",
+      "content": "Theo mô hình động học phân tử, ở thể lỏng, các phân tử:",
+      "options": [
+        {
+          "id": "A",
+          "text": "Sắp xếp có trật tự"
+        },
+        {
+          "id": "B",
+          "text": "Chuyển động hỗn loạn"
+        },
+        {
+          "id": "C",
+          "text": "Giao động quanh vị trí cân bằng không cố định"
+        },
+        {
+          "id": "D",
+          "text": "Chỉ dao động quanh vị trí cân bằng cố định"
+        }
+      ],
+      "correctOptionId": "C",
+      "explanation": "$70"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd64008",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "từ trường",
+      "topic": "từ thông. hiện tượng cảm ứng điện từ",
+      "questionCategory": "lý thuyết: từ thông. hiện tượng cảm ứng điện từ",
+      "content": "Chiều dòng điện cảm ứng được xác định bằng định luật nào trong các định luật sau đây?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Định luật Ohm cho vật dẫn kim loại"
+        },
+        {
+          "id": "B",
+          "text": "Định luật Lenz về cảm ứng điện từ"
+        },
+        {
+          "id": "C",
+          "text": "Định luật Coulomb về tương tác điện"
+        },
+        {
+          "id": "D",
+          "text": "Định luật Newton về chuyển động"
+        }
+      ],
+      "correctOptionId": "B",
+      "explanation": "$71"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd64009",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "khí lí tưởng",
+      "topic": "mô hình động học phân tử chất khí",
+      "questionCategory": "lý thuyết: thuyết động học phân tử chất khí",
+      "content": "Theo mô hình động học phân tử, giữa các phân tử tồn tại lực nào?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Giữa các phân tử chỉ có lực hút"
+        },
+        {
+          "id": "B",
+          "text": "Giữa các phân tử chỉ có lực ngưng"
+        },
+        {
+          "id": "C",
+          "text": "Giữa các phân tử có lực hút và lực đẩy"
+        },
+        {
+          "id": "D",
+          "text": "Giữa các phân tử chỉ có lực đẩy"
+        }
+      ],
+      "correctOptionId": "C",
+      "explanation": "$72"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd6400a",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "từ trường",
+      "topic": "lực từ tác dụng lên dây dẫn mang dòng điện. cảm ứng từ",
+      "questionCategory": "lý thuyết: lực từ. cảm ứng từ",
+      "content": "Trong hệ đơn vị SI, đơn vị của cảm ứng từ là gì?",
+      "options": [
+        {
+          "id": "A",
+          "text": "volt (V)"
+        },
+        {
+          "id": "B",
+          "text": "coulomb (C)"
+        },
+        {
+          "id": "C",
+          "text": "tesla (T)"
+        },
+        {
+          "id": "D",
+          "text": "weber (Wb)"
+        }
+      ],
+      "correctOptionId": "C",
+      "explanation": "$73"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd6400b",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "vật lí hạt nhân",
+      "topic": "cấu trúc hạt nhân",
+      "questionCategory": "lý thuyết: hạt nhân và mô hình nguyên tử",
+      "content": "Trong kí hiệu hạt nhân ${}^A_ZX$, $Z$ là số gì?",
+      "options": [
+        {
+          "id": "A",
+          "text": "nucleon"
+        },
+        {
+          "id": "B",
+          "text": "positron"
+        },
+        {
+          "id": "C",
+          "text": "neutron"
+        },
+        {
+          "id": "D",
+          "text": "proton"
+        }
+      ],
+      "correctOptionId": "D",
+      "explanation": "$74"
+    },
+    {
+      "id": "dol-6868f47bf0450c003bd6400c",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "vật lí hạt nhân",
+      "topic": "cấu trúc hạt nhân",
+      "questionCategory": "lý thuyết: hạt nhân và mô hình nguyên tử",
+      "content": "Trong nguyên tử uranium, có bao nhiêu electron chuyển động xung quanh hạt nhân ${}^{238}_{92}\\text{U}$?",
+      "options": [
+        {
+          "id": "A",
+          "text": "1"
+        },
+        {
+          "id": "B",
+          "text": "92"
+        },
+        {
+          "id": "C",
+          "text": "146"
+        },
+        {
+          "id": "D",
+          "text": "238"
+        }
+      ],
+      "correctOptionId": "C",
+      "explanation": "$75"
+    },
+    {
+      "id": "dol-6868f47cf0450c003bd6400d",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "true_false",
+      "questionType": "calculation",
+      "difficulty": "nhan_biet",
+      "grade": "GRADE_12",
+      "chapter": "",
+      "topic": "",
+      "questionCategory": "",
+      "content": "Sóng điện từ được ứng dụng nhiều trong thông tin liên lạc.",
+      "statements": [
+        {
+          "id": "a",
+          "text": "Giả sử tại một điểm có sóng điện từ truyền qua theo phương thẳng đứng hướng lên trên, nếu cảm ứng từ có hướng nam – bắc thì cường độ điện trường có hướng đông – tây.",
+          "isTrue": false,
+          "grade": "GRADE_12",
+          "chapter": "từ trường",
+          "topic": "điện từ trường. mô hình sóng điện từ",
+          "questionCategory": "lý thuyết: điện từ trường. mô hình sóng điện từ",
+          "difficulty": "thong_hieu",
+          "explanation": "$76"
+        },
+        {
+          "id": "b",
+          "text": "Không thể tạo ra hiện tượng giao thoa đối với sóng điện từ.",
+          "isTrue": false,
+          "grade": "GRADE_12",
+          "chapter": "từ trường",
+          "topic": "điện từ trường. mô hình sóng điện từ",
+          "questionCategory": "lý thuyết: điện từ trường. mô hình sóng điện từ",
+          "difficulty": "thong_hieu",
+          "explanation": "$77"
+        },
+        {
+          "id": "c",
+          "text": "Sóng điện từ là sóng ngang.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "từ trường",
+          "topic": "điện từ trường. mô hình sóng điện từ",
+          "questionCategory": "lý thuyết: điện từ trường. mô hình sóng điện từ",
+          "difficulty": "nhan_biet",
+          "explanation": "$78"
+        },
+        {
+          "id": "d",
+          "text": "Tại một điểm có sóng điện từ truyền qua, cường độ điện trường và cảm ứng từ luôn dao động ngược pha.",
+          "isTrue": false,
+          "grade": "GRADE_12",
+          "chapter": "từ trường",
+          "topic": "điện từ trường. mô hình sóng điện từ",
+          "questionCategory": "lý thuyết: điện từ trường. mô hình sóng điện từ",
+          "difficulty": "thong_hieu",
+          "explanation": "$79"
+        }
+      ],
+      "explanation": "Ý a) [SAI - điện từ trường. mô hình sóng điện từ]: $76\n\nÝ b) [SAI - điện từ trường. mô hình sóng điện từ]: $77\n\nÝ c) [ĐÚNG - điện từ trường. mô hình sóng điện từ]: $78\n\nÝ d) [SAI - điện từ trường. mô hình sóng điện từ]: $79"
+    },
+    {
+      "id": "dol-6868f47cf0450c003bd6400e",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "true_false",
+      "questionType": "calculation",
+      "difficulty": "nhan_biet",
+      "grade": "GRADE_12",
+      "chapter": "",
+      "topic": "",
+      "questionCategory": "",
+      "imageUrl": "https://media.dolenglish.vn/PUBLIC/FROM_URL/1_xqwggC_5cpNPsCffQ1SJsNB3MHrxPGk_2025-07-05094635.png",
+      "content": "Một nam châm được đặt trên cân. Một đoạn dây dẫn cứng được giữ cố định, nằm ngang, vuông góc với các đường sức từ của từ trường đều giữa hai cực của nam châm. Cảm ứng từ B của từ trường có phương nằm ngang và có độ lớn là B. Chiều dài của phần dây dẫn PQ nằm trong vùng từ trường đều giữa hai cực của nam châm là ℓ. Ban đầu, chưa có dòng điện chạy trong dây dẫn, cân chỉ một giá trị xác định. Sau đó, cho dòng điện không đổi với cường độ I chạy trong dây dẫn theo chiều từ P đến Q. Bỏ qua ảnh hưởng của từ trường Trái Đất.",
+      "statements": [
+        {
+          "id": "a",
+          "text": "Lực từ do từ trường tác dụng lên đoạn dây PQ có độ lớn là BℓI.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "từ trường",
+          "topic": "lực từ tác dụng lên dây dẫn mang dòng điện. cảm ứng từ",
+          "questionCategory": "thí nghiệm: lực từ. cảm ứng từ",
+          "difficulty": "van_dung",
+          "explanation": "$7a"
+        },
+        {
+          "id": "b",
+          "text": "Cảm ứng từ B có hướng từ cực N sang cực S của nam châm.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "từ trường",
+          "topic": "lực từ tác dụng lên dây dẫn mang dòng điện. cảm ứng từ",
+          "questionCategory": "thí nghiệm: lực từ. cảm ứng từ",
+          "difficulty": "van_dung",
+          "explanation": "$7b"
+        },
+        {
+          "id": "c",
+          "text": "Cân chỉ giá trị lớn hơn giá trị ban đầu.",
+          "isTrue": false,
+          "grade": "GRADE_12",
+          "chapter": "từ trường",
+          "topic": "lực từ tác dụng lên dây dẫn mang dòng điện. cảm ứng từ",
+          "questionCategory": "thí nghiệm: lực từ. cảm ứng từ",
+          "difficulty": "van_dung",
+          "explanation": "$7c"
+        },
+        {
+          "id": "d",
+          "text": "Lực từ do từ trường tác dụng lên đoạn dây PQ hướng thẳng đứng lên trên.",
+          "isTrue": false,
+          "grade": "GRADE_12",
+          "chapter": "từ trường",
+          "topic": "lực từ tác dụng lên dây dẫn mang dòng điện. cảm ứng từ",
+          "questionCategory": "thí nghiệm: lực từ. cảm ứng từ",
+          "difficulty": "van_dung",
+          "explanation": "$7d"
+        }
+      ],
+      "explanation": "Ý a) [ĐÚNG - lực từ tác dụng lên dây dẫn mang dòng điện. cảm ứng từ]: $7a\n\nÝ b) [ĐÚNG - lực từ tác dụng lên dây dẫn mang dòng điện. cảm ứng từ]: $7b\n\nÝ c) [SAI - lực từ tác dụng lên dây dẫn mang dòng điện. cảm ứng từ]: $7c\n\nÝ d) [SAI - lực từ tác dụng lên dây dẫn mang dòng điện. cảm ứng từ]: $7d"
+    },
+    {
+      "id": "dol-6868f47cf0450c003bd6400f",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "true_false",
+      "questionType": "calculation",
+      "difficulty": "nhan_biet",
+      "grade": "GRADE_12",
+      "chapter": "",
+      "topic": "",
+      "questionCategory": "",
+      "imageUrl": "https://media.dolenglish.vn/PUBLIC/FROM_URL/1j2Wat72dMKaRZBpNybUl2AeDfOhfetLa_2025-07-05094635.png",
+      "content": "Các quá trình biến đổi hạt nhân là cơ sở của nhiều ứng dụng.",
+      "statements": [
+        {
+          "id": "a",
+          "text": "Phóng xạ là quá trình tự phát và ngẫu nhiên.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "vật lí hạt nhân",
+          "topic": "hiện tượng phóng xạ",
+          "questionCategory": "lý thuyết: hiện tượng phóng xạ",
+          "difficulty": "thong_hieu",
+          "explanation": "$7e"
+        },
+        {
+          "id": "b",
+          "text": "Phản ứng phân hạch là phản ứng toả năng lượng.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "vật lí hạt nhân",
+          "topic": "phản ứng hạt nhân và năng lượng liên kết",
+          "questionCategory": "lý thuyết: năng lượng liên kết & phản ứng hạt nhân",
+          "difficulty": "thong_hieu",
+          "explanation": "$7f"
+        },
+        {
+          "id": "c",
+          "text": "Phản ứng nhiệt hạch là phản ứng thu năng lượng.",
+          "isTrue": false,
+          "grade": "GRADE_12",
+          "chapter": "vật lí hạt nhân",
+          "topic": "hiện tượng phóng xạ",
+          "questionCategory": "lý thuyết: hiện tượng phóng xạ",
+          "difficulty": "van_dung",
+          "explanation": "$80"
+        },
+        {
+          "id": "d",
+          "text": "Hạt nhân carbon $^{14}_{6}\\text{C}$ phóng xạ $\\beta^-$ và biến đổi thành hạt nhân nitrogen $^{14}_{7}\\text{N}$.",
+          "isTrue": false,
+          "grade": "GRADE_12",
+          "chapter": "vật lí hạt nhân",
+          "topic": "hiện tượng phóng xạ",
+          "questionCategory": "lý thuyết: hiện tượng phóng xạ",
+          "difficulty": "van_dung",
+          "explanation": "😎 Cùng DOL xem qua cách giải câu này nhé!\n🔎 **Hướng dẫn cách làm:** \n• Quá trình phân rã β⁻ luôn kèm theo phát xạ neutrino\n\n✅ **Đáp án: ** Sai"
+        }
+      ],
+      "explanation": "Ý a) [ĐÚNG - hiện tượng phóng xạ]: $7e\n\nÝ b) [ĐÚNG - phản ứng hạt nhân và năng lượng liên kết]: $7f\n\nÝ c) [SAI - hiện tượng phóng xạ]: $80\n\nÝ d) [SAI - hiện tượng phóng xạ]: 😎 Cùng DOL xem qua cách giải câu này nhé!\n🔎 **Hướng dẫn cách làm:** \n• Quá trình phân rã β⁻ luôn kèm theo phát xạ neutrino\n\n✅ **Đáp án: ** Sai",
+      "structuredExplanation": {
+        "givenInfo": "Xem dữ kiện trong đề bài.",
+        "conceptHint": "Nhận diện dạng toán trọng tâm của chuyên đề.",
+        "stepByStep": "• Quá trình phân rã β⁻ luôn kèm theo phát xạ neutrino"
+      }
+    },
+    {
+      "id": "dol-6868f47cf0450c003bd64010",
+      "subjectId": "physics",
+      "topicId": "physics-12-c1",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "true_false",
+      "questionType": "calculation",
+      "difficulty": "nhan_biet",
+      "grade": "GRADE_12",
+      "chapter": "",
+      "topic": "",
+      "questionCategory": "",
+      "imageUrl": "https://dol-english-resource.s3.ap-southeast-1.amazonaws.com/PUBLIC/MEDIA/3_DS.PNG?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIHVRPVKBIYLKH5KQ%2F20250705%2Fap-southeast-1%2Fs3%2Faws4_request&X-Amz-Date=20250705T095023Z&X-Amz-Expires=18000&X-Amz-SignedHeaders=host&x-id=GetObject&X-Amz-Signature=a9d424a2e84f791c7c773ff8e67241383311a337c2558a424ebcb570ac25c5a1",
+      "content": "$81",
+      "statements": [
+        {
+          "id": "a",
+          "text": "Ở giai đoạn 1, nước đá tan do nhận nhiệt lượng từ môi trường.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "vật lí nhiệt",
+          "topic": "nhiệt nóng chảy riêng",
+          "questionCategory": "lý thuyết: nhiệt nóng chảy riêng",
+          "difficulty": "thong_hieu",
+          "explanation": "$82"
+        },
+        {
+          "id": "b",
+          "text": "Ở giai đoạn 2, nước đá tan do nhận nhiệt từ dây điện trở và từ môi trường.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "vật lí nhiệt",
+          "topic": "nhiệt nóng chảy riêng",
+          "questionCategory": "lý thuyết: nhiệt nóng chảy riêng",
+          "difficulty": "thong_hieu",
+          "explanation": "$83"
+        },
+        {
+          "id": "c",
+          "text": "Nếu $t_2 = t_1$ thì có thể coi khối lượng của nước đá tan do nhận nhiệt từ dây điện trở là $m = m_2 - m_1$.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "vật lí nhiệt",
+          "topic": "nhiệt nóng chảy riêng",
+          "questionCategory": "lý thuyết: nhiệt nóng chảy riêng",
+          "difficulty": "thong_hieu",
+          "explanation": "$84"
+        },
+        {
+          "id": "d",
+          "text": "Phương án thí nghiệm này là một trong những cách tốt để làm giảm được ảnh hưởng của sự trao đổi nhiệt với môi trường đến kết quả thí nghiệm.",
+          "isTrue": true,
+          "grade": "GRADE_12",
+          "chapter": "vật lí nhiệt",
+          "topic": "nhiệt nóng chảy riêng",
+          "questionCategory": "lý thuyết: nhiệt nóng chảy riêng",
+          "difficulty": "van_dung",
+          "explanation": "$85"
+        }
+      ],
+      "explanation": "Ý a) [ĐÚNG - nhiệt nóng chảy riêng]: $82\n\nÝ b) [ĐÚNG - nhiệt nóng chảy riêng]: $83\n\nÝ c) [ĐÚNG - nhiệt nóng chảy riêng]: $84\n\nÝ d) [ĐÚNG - nhiệt nóng chảy riêng]: $85"
+    },
+    {
+      "id": "dol-6868f47cf0450c003bd64011",
+      "subjectId": "physics",
+      "topicId": "physics-12-c4",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "thong_hieu",
+      "grade": "GRADE_12",
+      "chapter": "từ trường",
+      "topic": "từ thông. hiện tượng cảm ứng điện từ",
+      "questionCategory": "bài tập: tính toán từ thông, suất điện động",
+      "content": "Một khung dây dẫn phẳng, kín có diện tích $2{,}67.10^{-4}$ m² gồm 27 vòng dây được đặt trong từ trường đều sao cho cảm ứng từ $\\vec{B}$ vuông góc với mặt phẳng khung dây. Trong 0,620 s, độ lớn cảm ứng từ của từ trường tăng đều từ 0,100 T đến 0,500 T. Độ lớn suất điện động cảm ứng trong khung dây là $x.10^{-3}$ V. Tìm x (làm tròn kết quả đến chữ số hàng phần trăm).",
+      "shortAnswerValue": "4,65",
+      "explanation": "$86"
+    },
+    {
+      "id": "dol-6868f47cf0450c003bd64012",
+      "subjectId": "physics",
+      "topicId": "physics-12-c4",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_12",
+      "chapter": "từ trường",
+      "topic": "từ thông. hiện tượng cảm ứng điện từ",
+      "questionCategory": "bài tập: tính toán từ thông, suất điện động",
+      "content": "Một khung dây dẫn phẳng, kín có diện tích $2{,}67.10^{-4}$ m² gồm 27 vòng dây được đặt trong từ trường đều sao cho cảm ứng từ $\\vec{B}$ vuông góc với mặt phẳng khung dây. Trong 0,620 s, độ lớn cảm ứng từ của từ trường tăng đều từ 0,100 T đến 0,500 T. Biết điện trở của khung dây là 0,230 $\\Omega$, nhiệt lượng tỏa ra trên khung dây dẫn trong khoảng thời gian từ trường biến thiên là $x.10^{-5}$ J. Tìm x (làm tròn kết quả đến chữ số hàng phần trăm).",
+      "shortAnswerValue": "5,83",
+      "explanation": "$87"
+    },
+    {
+      "id": "dol-6868f47cf0450c003bd64013",
+      "subjectId": "physics",
+      "topicId": "physics-12-c4",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_12",
+      "chapter": "khí lí tưởng",
+      "topic": "phương trình trạng thái của khí lí tưởng",
+      "questionCategory": "bài tập: phương trình trạng thái khí lí tưởng",
+      "content": "$88",
+      "shortAnswerValue": "1,47",
+      "explanation": "$89"
+    },
+    {
+      "id": "dol-6868f47cf0450c003bd64014",
+      "subjectId": "physics",
+      "topicId": "physics-12-c4",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_12",
+      "chapter": "khí lí tưởng",
+      "topic": "phương trình trạng thái của khí lí tưởng",
+      "questionCategory": "bài tập: phương trình trạng thái khí lí tưởng",
+      "content": "$8a",
+      "shortAnswerValue": "0,13",
+      "explanation": "$8b"
+    },
+    {
+      "id": "dol-6868f47cf0450c003bd64015",
+      "subjectId": "physics",
+      "topicId": "physics-12-c4",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_12",
+      "chapter": "vật lí hạt nhân",
+      "topic": "hiện tượng phóng xạ",
+      "questionCategory": "thực tế: hiện tượng phóng xạ",
+      "content": "Trước đây, để thuận tiện cho việc xem giờ, các nhà sản xuất đồng hồ đã sơn mặt số và kim của đồng hồ bằng một lớp dạ quang chứa đồng vị phóng xạ radium ${}_{88}^{226}\\mathrm{Ra}$ có chu kì bán rã là 1600 năm. Ban đầu, lớp dạ quang này chứa 7,4 μg ${}_{88}^{226}\\mathrm{Ra}$. Lấy số ngày trong một năm là 365. Khối lượng mol của ${}_{88}^{226}\\mathrm{Ra}$ là 226 g/mol. Độ phóng xạ ban đầu của lượng ${}_{88}^{226}\\mathrm{Ra}$ được sơn trên đồng hồ là bao nhiêu megabecoren (MBq, làm tròn kết quả đến chữ số hàng phần trăm)?",
+      "shortAnswerValue": "0,27",
+      "explanation": "$8c"
+    },
+    {
+      "id": "dol-6868f47cf0450c003bd64016",
+      "subjectId": "physics",
+      "topicId": "physics-12-c4",
+      "trackIds": [
+        "track-lop-12",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "grade": "GRADE_12",
+      "chapter": "vật lí hạt nhân",
+      "topic": "hiện tượng phóng xạ",
+      "questionCategory": "thực tế: hiện tượng phóng xạ",
+      "content": "Trước đây, để thuận tiện cho việc xem giờ, các nhà sản xuất đồng hồ đã sơn mặt số và kim của đồng hồ bằng một lớp dạ quang chứa đồng vị phóng xạ radium ${}_{88}^{226}\\mathrm{Ra}$ có chu kì bán rã là 1600 năm. Ban đầu, lớp dạ quang này chứa 7,4 μg ${}_{88}^{226}\\mathrm{Ra}$. Lấy số ngày trong một năm là 365. Khối lượng mol của ${}_{88}^{226}\\mathrm{Ra}$ là 226 g/mol. Sau bao nhiêu năm thì độ phóng xạ của lượng ${}_{88}^{226}\\mathrm{Ra}$ còn lại bằng 6,25% so với độ phóng xạ ban đầu (làm tròn kết quả đến chữ số hàng đơn vị)?",
+      "shortAnswerValue": "6400",
+      "explanation": "$8d"
+    },
+    {
+      "id": "q-math-001",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-y-khoa",
+        "track-quan-doi-cong-an",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "nhan_biet",
+      "content": "[PHẦN I - Trắc nghiệm 4 lựa chọn] Cho hàm số $y = f(x)$ có đạo hàm trên khoảng $(a; b)$. Phát biểu nào sau đây là đúng?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Nếu $f'(x) > 0, \\forall x \\in (a; b)$ thì hàm số đồng biến trên $(a; b)$."
+        },
+        {
+          "id": "B",
+          "text": "Nếu $f'(x) \\ge 0, \\forall x \\in (a; b)$ thì hàm số luôn là hàm hằng trên $(a; b)$."
+        },
+        {
+          "id": "C",
+          "text": "Nếu hàm số đồng biến trên $(a; b)$ thì $f'(x) > 0, \\forall x \\in (a; b)$."
+        },
+        {
+          "id": "D",
+          "text": "Nếu $f'(x_0) = 0$ thì $x_0$ luôn là điểm cực trị của hàm số."
+        }
+      ],
+      "correctOptionId": "A",
+      "explanation": "Theo định lý về tính đơn điệu của hàm số: Nếu $f'(x) > 0$ với mọi $x \\in (a; b)$ thì hàm số $y = f(x)$ đồng biến trên khoảng $(a; b)$.",
+      "structuredExplanation": {
+        "givenInfo": "Hàm số $y = f(x)$ có đạo hàm trên khoảng $(a; b)$.",
+        "conceptHint": "Dạng: Định lý điều kiện đủ để hàm số đơn điệu trên một khoảng. Cần phân biệt chiều suy ra của định lý.",
+        "stepByStep": "Nếu $f'(x) > 0, \\forall x \\in (a; b) \\Rightarrow f(x)$ đồng biến trên $(a; b)$. Do đó mệnh đề A đúng.",
+        "commonTrap": "Cẩn thận bẫy ở đáp án C (thiếu dấu bằng $f'(x) \\ge 0$) và đáp án D ($f'(x_0)=0$ nhưng nếu $f'(x)$ không đổi dấu qua $x_0$ như $y=x^3$ tại $x=0$ thì không phải cực trị)."
+      }
+    },
+    {
+      "id": "q-math-002",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-y-khoa",
+        "track-quan-doi-cong-an",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "calculation",
+      "difficulty": "thong_hieu",
+      "content": "[PHẦN I - Trắc nghiệm 4 lựa chọn] Tìm giá trị cực đại $y_{CĐ}$ của hàm số $y = x^3 - 3x + 2$.",
+      "options": [
+        {
+          "id": "A",
+          "text": "$y_{CĐ} = 4$"
+        },
+        {
+          "id": "B",
+          "text": "$y_{CĐ} = 0$"
+        },
+        {
+          "id": "C",
+          "text": "$y_{CĐ} = -1$"
+        },
+        {
+          "id": "D",
+          "text": "$y_{CĐ} = 2$"
+        }
+      ],
+      "correctOptionId": "A",
+      "explanation": "Ta có $y' = 3x^2 - 3 = 0 \\Leftrightarrow x = \\pm 1$. Vì $y''(-1) = -6 < 0 \\Rightarrow x = -1$ là điểm cực đại. Giá trị cực đại $y_{CĐ} = y(-1) = 4$.",
+      "structuredExplanation": {
+        "givenInfo": "Hàm bậc ba $y = x^3 - 3x + 2$.",
+        "conceptHint": "Dạng: Tìm giá trị cực đại ($y_{CĐ}$) của hàm đa thức. Quy trình: Tính $y' \\to$ giải $y'=0 \\to$ xét dấu tìm điểm cực đại $x_{CĐ} \\to$ thay vào $y$.",
+        "stepByStep": "Bước 1: $y' = 3x^2 - 3 = 0 \\Leftrightarrow x = -1$ hoặc $x = 1$.\nBước 2: Hệ số $a = 1 > 0$ nên điểm bên trái $x = -1$ là điểm cực đại.\nBước 3: Thay $x = -1$ vào hàm số: $y(-1) = (-1)^3 - 3(-1) + 2 = 4$.",
+        "commonTrap": "Đừng nhầm giữa 'điểm cực đại của hàm số' ($x_{CĐ} = -1$, đáp án C) với 'giá trị cực đại của hàm số' ($y_{CĐ} = 4$, đáp án A)!"
+      }
+    },
+    {
+      "id": "q-math-003",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-y-khoa",
+        "track-quan-doi-cong-an",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "nhan_biet",
+      "content": "[PHẦN I - Trắc nghiệm 4 lựa chọn] Đồ thị của hàm số $y = \\frac{2x - 1}{x + 1}$ có đường tiệm cận ngang là:",
+      "options": [
+        {
+          "id": "A",
+          "text": "$y = 2$"
+        },
+        {
+          "id": "B",
+          "text": "$x = -1$"
+        },
+        {
+          "id": "C",
+          "text": "$y = -1$"
+        },
+        {
+          "id": "D",
+          "text": "$x = 2$"
+        }
+      ],
+      "correctOptionId": "A",
+      "explanation": "Ta có $\\lim_{x \\to \\pm\\infty} \\frac{2x - 1}{x + 1} = 2$ nên đường thẳng $y = 2$ là tiệm cận ngang của đồ thị hàm số.",
+      "structuredExplanation": {
+        "givenInfo": "Hàm phân thức bậc nhất trên bậc nhất $y = \\frac{2x - 1}{x + 1}$.",
+        "conceptHint": "Dạng: Tiệm cận ngang của hàm $y = \\frac{ax+b}{cx+d}$ có phương trình là $y = \\frac{a}{c}$.",
+        "stepByStep": "Hệ số của $x$ ở tử là $a = 2$, ở mẫu là $c = 1 \\Rightarrow$ tiệm cận ngang là $y = \\frac{2}{1} = 2$.",
+        "commonTrap": "Tiệm cận ngang luôn có dạng $y = const$ (không phải $x = 2$), còn $x = -1$ là tiệm cận đứng."
+      }
+    },
+    {
+      "id": "q-math-tf-001",
+      "subjectId": "math",
+      "topicId": "math-12-c1",
+      "trackIds": [
+        "track-y-khoa",
+        "track-quan-doi-cong-an",
+        "track-lop-12"
+      ],
+      "format": "true_false",
+      "questionType": "calculation",
+      "difficulty": "thong_hieu",
+      "content": "[PHẦN II - Trắc nghiệm Đúng/Sai 4 ý chuẩn 2025-2026] Cho hàm số $f(x) = x^3 - 3x^2 + 2$. Xét tính đúng sai của các mệnh đề a, b, c, d dưới đây:",
+      "statements": [
+        {
+          "id": "a",
+          "text": "Đạo hàm của hàm số đã cho là $f'(x) = 3x^2 - 6x$.",
+          "isTrue": true
+        },
+        {
+          "id": "b",
+          "text": "Hàm số đồng biến trên khoảng $(0; 2)$.",
+          "isTrue": false
+        },
+        {
+          "id": "c",
+          "text": "Giá trị cực tiểu của hàm số bằng $-2$.",
+          "isTrue": true
+        },
+        {
+          "id": "d",
+          "text": "Phương trình $f(x) = 0$ có đúng 3 nghiệm thực phân biệt.",
+          "isTrue": true
+        }
+      ],
+      "explanation": "a) Đúng vì $(x^3 - 3x^2 + 2)' = 3x^2 - 6x$. b) Sai vì trên $(0;2)$ thì $f'(x) < 0$ nên hàm số nghịch biến. c) Đúng vì điểm cực tiểu là $x=2 \\Rightarrow f(2) = 8 - 12 + 2 = -2$. d) Đúng vì $f_{CĐ} = f(0) = 2 > 0$ và $f_{CT} = f(2) = -2 < 0$ (hai giá trị cực trị trái dấu) nên đồ thị cắt trục hoành tại 3 điểm phân biệt.",
+      "structuredExplanation": {
+        "givenInfo": "Hàm số $f(x) = x^3 - 3x^2 + 2$.",
+        "conceptHint": "Dạng: Câu hỏi Đúng/Sai 4 mệnh đề tổng hợp khảo sát hàm bậc ba (tính điểm lũy tiến: 1 ý 0.1đ, 2 ý 0.25đ, 3 ý 0.5đ, 4 ý 1.0đ).",
+        "stepByStep": "• Ý a: $f'(x) = 3x^2 - 6x \\to$ ĐÚNG.\n• Ý b: $f'(x) = 0 \\Leftrightarrow x=0$ hoặc $x=2$. Trên $(0; 2)$ thì $f'(x) < 0$ (hàm nghịch biến) $\\to$ SAI.\n• Ý c: Tại $x_{CT} = 2 \\Rightarrow f(2) = -2 \\to$ ĐÚNG.\n• Ý d: Vì $f_{CĐ} \\cdot f_{CT} = 2 \\cdot (-2) = -4 < 0$ nên phương trình $f(x)=0$ có 3 nghiệm phân biệt $\\to$ ĐÚNG.",
+        "commonTrap": "Ở câu Đúng/Sai 4 ý, chỉ cần sai 1 ý sẽ mất 0.5 điểm của câu đó! Hãy lập bảng biến thiên nhanh ra Bảng Nháp trước khi tích."
+      }
+    },
+    {
+      "id": "q-math-sa-001",
+      "subjectId": "math",
+      "topicId": "math-12-c4",
+      "trackIds": [
+        "track-y-khoa",
+        "track-quan-doi-cong-an",
+        "track-lop-12"
+      ],
+      "format": "short_answer",
+      "questionType": "calculation",
+      "difficulty": "van_dung",
+      "content": "[PHẦN III - Trả lời ngắn điền đáp số] Biết tích phân $I = \\int_{0}^{2} (3x^2 + 2x - 1) dx$ có giá trị là một số nguyên. Hãy điền giá trị của $I$ vào ô đáp số:",
+      "shortAnswerValue": "10",
+      "explanation": "Ta có nguyên hàm $F(x) = x^3 + x^2 - x$. Khi đó $I = F(2) - F(0) = (2^3 + 2^2 - 2) - 0 = 8 + 4 - 2 = 10$.",
+      "structuredExplanation": {
+        "givenInfo": "Tích phân xác định $I = \\int_{0}^{2} (3x^2 + 2x - 1) dx$.",
+        "conceptHint": "Dạng: Câu trả lời ngắn tính tích phân đa thức (có thể tính nhẩm nguyên hàm hoặc bấm trực tiếp phím tích phân trên Máy tính Casio ảo ở thanh công cụ).",
+        "stepByStep": "Tìm nguyên hàm: $\\int (3x^2 + 2x - 1)dx = x^3 + x^2 - x$.\nThay cận từ $0$ đến $2$: $(2^3 + 2^2 - 2) - 0 = 10$. Điền đáp số: 10.",
+        "commonTrap": "Khi điền đáp số trả lời ngắn, chỉ điền con số (10), không điền chữ 'I =' hay đơn vị."
+      }
+    },
+    {
+      "id": "q-math-006",
+      "subjectId": "math",
+      "topicId": "math-12-c4",
+      "trackIds": [
+        "track-y-khoa",
+        "track-quan-doi-cong-an",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "nhan_biet",
+      "content": "[PHẦN I - Trắc nghiệm 4 lựa chọn] Họ tất cả các nguyên hàm của hàm số $f(x) = \\cos x$ là:",
+      "options": [
+        {
+          "id": "A",
+          "text": "$\\sin x + C$"
+        },
+        {
+          "id": "B",
+          "text": "$-\\sin x + C$"
+        },
+        {
+          "id": "C",
+          "text": "$\\cos x + C$"
+        },
+        {
+          "id": "D",
+          "text": "$-\\cos x + C$"
+        }
+      ],
+      "correctOptionId": "A",
+      "explanation": "Vì $(\\sin x)' = \\cos x$ nên $\\int \\cos x dx = \\sin x + C$.",
+      "structuredExplanation": {
+        "givenInfo": "Hàm lượng giác $f(x) = \\cos x$.",
+        "conceptHint": "Dạng: Bảng nguyên hàm cơ bản. Nhớ quy tắc đạo hàm ngược: hàm gì đạo hàm ra $\\cos x$?",
+        "stepByStep": "Ta có $(\\sin x)' = \\cos x \\Rightarrow \\int \\cos x dx = \\sin x + C$.",
+        "commonTrap": "Rất nhiều học sinh nhầm giữa đạo hàm $(\\cos x)' = -\\sin x$ với nguyên hàm $\\int \\cos x dx = \\sin x + C$."
+      }
+    },
+    {
+      "id": "q-math-008",
+      "subjectId": "math",
+      "topicId": "math-12-c5",
+      "trackIds": [
+        "track-y-khoa",
+        "track-quan-doi-cong-an",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "nhan_biet",
+      "content": "[PHẦN I - Trắc nghiệm 4 lựa chọn] Trong không gian $Oxyz$, mặt phẳng $(P): 2x - y + 3z - 5 = 0$ có một vectơ pháp tuyến là:",
+      "options": [
+        {
+          "id": "A",
+          "text": "$\\vec{n} = (2; -1; 3)$"
+        },
+        {
+          "id": "B",
+          "text": "$\\vec{n} = (2; 1; 3)$"
+        },
+        {
+          "id": "C",
+          "text": "$\\vec{n} = (-1; 3; -5)$"
+        },
+        {
+          "id": "D",
+          "text": "$\\vec{n} = (2; -1; -5)$"
+        }
+      ],
+      "correctOptionId": "A",
+      "explanation": "Phương trình mặt phẳng $Ax + By + Cz + D = 0$ có vectơ pháp tuyến là $\\vec{n} = (A; B; C) = (2; -1; 3)$."
+    },
+    {
+      "id": "q-chem-001",
+      "subjectId": "chemistry",
+      "topicId": "chem-12-t2",
+      "trackIds": [
+        "track-y-khoa",
+        "track-lop-12"
+      ],
+      "format": "mcq",
+      "questionType": "theory",
+      "difficulty": "nhan_biet",
+      "content": "[PHẦN I - Trắc nghiệm 4 lựa chọn] Chất nào sau đây thuộc loại đisaccarit?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Saccharose"
+        },
+        {
+          "id": "B",
+          "text": "Glucose"
+        },
+        {
+          "id": "C",
+          "text": "Fructose"
+        },
+        {
+          "id": "D",
+          "text": "Cellulose"
+        }
+      ],
+      "correctOptionId": "A",
+      "explanation": "Saccharose và maltose là đisaccarit ($C_{12}H_{22}O_{11}$); glucose và fructose là monosaccarit; tinh bột và cellulose là polisaccarit."
+    }
+  ],
+  "documentRepository": [
+    {
+      "id": "doc-dol-685fccb40afcb316ccc2fda7",
+      "title": "Đề chính thức tốt nghiệp THPT môn Toán năm 2025 - Mã đề 0103",
+      "subjectId": "math",
+      "trackId": "track-lop-12",
+      "grade": 12,
+      "sourceType": "Chính thức",
+      "year": 2025,
+      "pdfUrl": "https://dolthpt.vn/tot-nghiep-thpt/pdf-de-chinh-thuc-tn-thpt-toan-2025-ma-de-0103-co-dap-an",
+      "wordUrl": "https://dolthpt.vn/tot-nghiep-thpt/dap-an-va-giai-thich-de-chinh-thuc-tn-thpt-toan-2025-ma-de-0103",
+      "questionCount": 22,
+      "durationMinutes": 90,
+      "communityAttempts": 35420,
+      "communityAvgScore": 6.8,
+      "hasDetailedSolution": true,
+      "authorName": "Bộ GD&ĐT / Giải chi tiết 4 bước",
+      "downloads": 1850
+    },
+    {
+      "id": "doc-dol-6868f46ef0450c003bd63ffa",
+      "title": "Đề chính thức TN THPT môn Vật Lý 2025 - Mã đề 0240",
+      "subjectId": "physics",
+      "trackId": "track-lop-12",
+      "grade": 12,
+      "sourceType": "Chính thức",
+      "year": 2025,
+      "pdfUrl": "https://dolthpt.vn/tot-nghiep-thpt/pdf-de-chinh-thuc-tn-thpt-vat-ly-2025-ma-de-0240-co-dap-an",
+      "wordUrl": "https://dolthpt.vn/tot-nghiep-thpt/dap-an-va-giai-thich-de-chinh-thuc-tn-thpt-vat-ly-2025-ma-de-0240",
+      "questionCount": 28,
+      "durationMinutes": 50,
+      "communityAttempts": 35420,
+      "communityAvgScore": 6.8,
+      "hasDetailedSolution": true,
+      "authorName": "Bộ GD&ĐT / Giải chi tiết 4 bước",
+      "downloads": 1850
+    },
+    {
+      "id": "doc-dol-69b1fdd29024c21fa43cb2a5",
+      "title": "Đề tham khảo số 14 môn Toán Giữa kỳ 1 Lớp 12 - Trường THPT Hòa Vang năm học 2024-2025",
+      "subjectId": "math",
+      "trackId": "track-lop-12",
+      "grade": 12,
+      "sourceType": "Thi thử Sở/Trường",
+      "year": 2025,
+      "pdfUrl": "https://dolthpt.vn/pdf-de-tham-khao-so-14-mon-toan-giua-ky-1-lop-12-truong-thpt-hoa-vang-nam-hoc-2024-2025-co-dap-an",
+      "wordUrl": "https://dolthpt.vn/dap-an-va-giai-thich-de-tham-khao-so-14-mon-toan-giua-ky-1-lop-12-truong-thpt-hoa-vang-nam-hoc-2024-2025",
+      "questionCount": 22,
+      "durationMinutes": 90,
+      "communityAttempts": 35420,
+      "communityAvgScore": 6.8,
+      "hasDetailedSolution": true,
+      "authorName": "Bộ GD&ĐT / Giải chi tiết 4 bước",
+      "downloads": 1850
+    },
+    {
+      "id": "doc-dol-6a33de95eda0b89c5b584f93",
+      "title": "Đề kiểm tra giữa kỳ 1 môn Sinh Lớp 12 năm học 2025-2026 tham khảo trường THPT Lê Hồng Phong  - Sở GD&ĐT Đắk Lắk",
+      "subjectId": "math",
+      "trackId": "track-lop-12",
+      "grade": 12,
+      "sourceType": "Thi thử Sở/Trường",
+      "year": 2025,
+      "pdfUrl": "https://dolthpt.vn/tot-nghiep-thpt/pdf-de-kiem-tra-giua-ky-1-mon-sinh-lop-12-nam-hoc-2025-2026-tham-khao-truong-thpt-le-hong-phong-so-gd-dt-dak-lak-co-dap-an",
+      "wordUrl": "https://dolthpt.vn/tot-nghiep-thpt/dap-an-va-giai-thich-de-kiem-tra-giua-ky-1-mon-sinh-lop-12-nam-hoc-2025-2026-tham-khao-truong-thpt-le-hong-phong-so-gd-dt-dak-lak",
+      "questionCount": 25,
+      "durationMinutes": 45,
+      "communityAttempts": 35420,
+      "communityAvgScore": 6.8,
+      "hasDetailedSolution": true,
+      "authorName": "Bộ GD&ĐT / Giải chi tiết 4 bước",
+      "downloads": 1850
+    },
+    {
+      "id": "doc-dol-69b1fdd29024c21fa43cb2a5",
+      "title": "Đề tham khảo số 14 môn Toán Giữa kỳ 1 Lớp 12 - Trường THPT Hòa Vang năm học 2024-2025",
+      "subjectId": "math",
+      "trackId": "track-lop-12",
+      "grade": 12,
+      "sourceType": "Thi thử Sở/Trường",
+      "year": 2025,
+      "pdfUrl": "https://dolthpt.vn/pdf-de-tham-khao-so-14-mon-toan-giua-ky-1-lop-12-truong-thpt-hoa-vang-nam-hoc-2024-2025-co-dap-an",
+      "wordUrl": "https://dolthpt.vn/dap-an-va-giai-thich-de-tham-khao-so-14-mon-toan-giua-ky-1-lop-12-truong-thpt-hoa-vang-nam-hoc-2024-2025",
+      "questionCount": 22,
+      "durationMinutes": 90,
+      "communityAttempts": 35420,
+      "communityAvgScore": 6.8,
+      "hasDetailedSolution": true,
+      "authorName": "Bộ GD&ĐT / Giải chi tiết 4 bước",
+      "downloads": 1850
+    },
+    {
+      "id": "doc-dol-69b1ffc29024c21fa43cb2d8",
+      "title": "Đề tham khảo số 15 môn Toán Giữa kỳ 1 Lớp 12 - Trường THPT Việt Đức năm học 2025-2026",
+      "subjectId": "math",
+      "trackId": "track-lop-12",
+      "grade": 12,
+      "sourceType": "Thi thử Sở/Trường",
+      "year": 2025,
+      "pdfUrl": "https://dolthpt.vn/pdf-de-tham-khao-so-15-mon-toan-giua-ky-1-lop-12-truong-thpt-viet-duc-nam-hoc-2025-2026-co-dap-an",
+      "wordUrl": "https://dolthpt.vn/dap-an-va-giai-thich-de-tham-khao-so-15-mon-toan-giua-ky-1-lop-12-truong-thpt-viet-duc-nam-hoc-2025-2026",
+      "questionCount": 22,
+      "durationMinutes": 90,
+      "communityAttempts": 35420,
+      "communityAvgScore": 6.8,
+      "hasDetailedSolution": true,
+      "authorName": "Bộ GD&ĐT / Giải chi tiết 4 bước",
+      "downloads": 1850
+    },
+    {
+      "id": "doc-nk-001",
+      "title": "Đề khảo sát chất lượng THPT môn Toán Sở GD&ĐT Lâm Đồng năm 2026 - Lần 1 (Chuẩn 3 phần)",
+      "subjectId": "math",
+      "trackId": "track-lop-12",
+      "grade": 12,
+      "sourceType": "Thi thử Sở/Trường",
+      "year": 2026,
+      "pdfUrl": "#download-pdf-de-so-lam-dong-2026",
+      "wordUrl": "#download-word-de-so-lam-dong-2026",
+      "questionCount": 22,
+      "durationMinutes": 90,
+      "communityAttempts": 35420,
+      "communityAvgScore": 6.4,
+      "hasDetailedSolution": true,
+      "authorName": "Sở GD&ĐT Lâm Đồng · Giải chi tiết Toán Khai Sáng",
+      "downloads": 1428
+    },
+    {
+      "id": "doc-nk-002",
+      "title": "Đề thi thử Tốt nghiệp THPT môn Toán - Trung tâm Nguyễn Khuyến TP.HCM (Đề chuẩn số 01)",
+      "subjectId": "math",
+      "trackId": "track-y-khoa",
+      "grade": 12,
+      "sourceType": "Thi thử Sở/Trường",
+      "year": 2026,
+      "pdfUrl": "#download-pdf-de-toan-nk-01",
+      "wordUrl": "#download-word-de-toan-nk-01",
+      "questionCount": 22,
+      "durationMinutes": 90,
+      "communityAttempts": 28910,
+      "communityAvgScore": 5.8,
+      "hasDetailedSolution": true,
+      "authorName": "Tổ Toán - Trường Tư thục Nguyễn Khuyến",
+      "downloads": 2150
+    },
+    {
+      "id": "doc-nk-003",
+      "title": "Đề thi Đánh giá năng lực ĐHQG TP.HCM (V-ACT 2026) - Đề toàn diện Ngôn ngữ & Tư duy Toán",
+      "subjectId": "math",
+      "trackId": "track-quan-doi-cong-an",
+      "grade": 12,
+      "sourceType": "Tham khảo",
+      "year": 2026,
+      "pdfUrl": "#download-pdf-dgnl-tphcm-2026",
+      "wordUrl": "#download-word-dgnl-tphcm-2026",
+      "questionCount": 120,
+      "durationMinutes": 150,
+      "communityAttempts": 19300,
+      "communityAvgScore": 7.2,
+      "hasDetailedSolution": true,
+      "authorName": "Hội đồng chuyên môn Khai Sáng & DOL",
+      "downloads": 980
+    }
+  ],
+  "classrooms": [
+    {
+      "id": "class-nk-01",
+      "name": "Lớp Luyện Thi Y Khoa Khối B00 - Khóa Chắp Cánh 2026",
+      "code": "NK-YKHOA-12",
+      "grade": 12,
+      "subjects": [
+        "Toán",
+        "Hóa học",
+        "Sinh học"
+      ],
+      "teacherName": "Thầy Lê Thanh Hải",
+      "memberCount": 42,
+      "assignedExams": [
+        {
+          "id": "exam-class-01",
+          "title": "Kiểm tra định kỳ Tuần 1: Khảo sát hàm số & Cực trị (Ma trận 3 phần)",
+          "subjectId": "math",
+          "durationMinutes": 45,
+          "questionCount": 22
+        },
+        {
+          "id": "exam-class-02",
+          "title": "Thi thử Nhanh 15 phút: Tích phân & Phương trình mặt phẳng Oxyz",
+          "subjectId": "math",
+          "durationMinutes": 15,
+          "questionCount": 10
+        }
+      ],
+      "discussions": [
+        {
+          "id": "disc-01",
+          "isAnonymous": true,
+          "authorAlias": "Chế độ ẩn danh",
+          "content": "Thầy ơi ở Phần II câu Trắc nghiệm Đúng/Sai 4 ý (a, b, c, d), nếu em làm đúng 3 ý và sai 1 ý thì được tính bao nhiêu điểm vậy thầy?",
+          "createdAt": "20/11/2026 09:00",
+          "comments": [
+            {
+              "id": "c-01",
+              "authorName": "Thầy Lê Thanh Hải",
+              "isTeacher": true,
+              "content": "Theo quy chế mới của Bộ GD&ĐT: Đúng 1 ý được 0.1đ, đúng 2 ý được 0.25đ, đúng 3 ý được 0.5đ và phải đúng cả 4 ý mới được trọn vẹn 1.0 điểm nhé các em!"
+            }
+          ]
+        },
+        {
+          "id": "disc-02",
+          "isAnonymous": true,
+          "authorAlias": "Chế độ ẩn danh",
+          "content": "Thầy ơi trung tâm NK có lớp luyện chuyên sâu Toán + Sinh cho khối B00 Y Đa Khoa không thầy?",
+          "createdAt": "21/11/2026 14:30",
+          "comments": [
+            {
+              "id": "c-02",
+              "authorName": "Thầy Lê Thanh Hải",
+              "isTeacher": true,
+              "content": "Có nhé em, các em mở tab 'Quản lý luyện tập' để xem Bản đồ Điểm Mạnh - Điểm Yếu của mình ở chương nào dưới 70% rồi bấm Luyện bù lỗ hổng nhé!"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "class-nk-02",
+      "name": "TEST NĂNG LỰC TOÁN - LÝ - HÓA - ANH (Lớp 9 lên 10 Chuyên)",
+      "code": "NK-LOP9-01",
+      "grade": 9,
+      "subjects": [
+        "Toán",
+        "Vật lý",
+        "Hóa học",
+        "Tiếng Anh"
+      ],
+      "teacherName": "Tổ Tự Nhiên NK",
+      "memberCount": 28,
+      "assignedExams": [
+        {
+          "id": "exam-class-03",
+          "title": "Đề khảo sát chất lượng đầu năm Toán 9 ôn thi vào 10",
+          "subjectId": "math",
+          "durationMinutes": 60,
+          "questionCount": 30
+        }
+      ],
+      "discussions": []
+    }
+  ]
+}
