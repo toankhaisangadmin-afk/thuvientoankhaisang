@@ -64,7 +64,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'displayName', 'personaMode', 'stars', 'xp', 'mentorXp',
           'streakDays', 'bestStreakDays', 'freezeTokens', 'todayStreakStatus',
-          'strongTopics', 'createdAt', 'updatedAt'
+          'strongTopics', 'themePreference', 'dailyMicroGoalCount', 'helpedCount',
+          'createdAt', 'updatedAt'
         ])
         && data.uid == userId
         && isValidId(data.uid)
@@ -78,6 +79,9 @@ service cloud.firestore {
         && (!('freezeTokens' in data) || (data.freezeTokens is number && data.freezeTokens >= 0 && data.freezeTokens <= 100))
         && (!('todayStreakStatus' in data) || data.todayStreakStatus in ['STREAK', 'FREEZE', 'NOT_STREAK'])
         && (!('strongTopics' in data) || (data.strongTopics is list && data.strongTopics.size() <= 10 && (data.strongTopics.size() == 0 || isValidString(data.strongTopics[0], 1, 120))))
+        && (!('themePreference' in data) || data.themePreference in ['daylight', 'paper', 'dark'])
+        && (!('dailyMicroGoalCount' in data) || (data.dailyMicroGoalCount is number && data.dailyMicroGoalCount >= 1 && data.dailyMicroGoalCount <= 50))
+        && (!('helpedCount' in data) || (data.helpedCount is number && data.helpedCount >= 0 && data.helpedCount <= 100000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -109,7 +113,7 @@ service cloud.firestore {
 
     function isValidPersonalVaultItem(data, itemId, userId) {
       return data.keys().hasAll(['id', 'ownerId', 'itemType', 'title', 'mastered', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'itemType', 'title', 'questionId', 'questionIds', 'note', 'mastered', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'itemType', 'title', 'questionId', 'questionIds', 'note', 'mastered', 'reviewStage', 'nextReviewAt', 'createdAt', 'updatedAt'])
         && data.id == itemId
         && data.ownerId == userId
         && isValidId(data.id)
@@ -119,6 +123,8 @@ service cloud.firestore {
         && (!('questionIds' in data) || (data.questionIds is list && data.questionIds.size() <= 50 && (data.questionIds.size() == 0 || isValidString(data.questionIds[0], 1, 128))))
         && (!('note' in data) || isValidString(data.note, 0, 2000))
         && data.mastered is bool
+        && (!('reviewStage' in data) || (data.reviewStage is number && data.reviewStage >= 0 && data.reviewStage <= 4))
+        && (!('nextReviewAt' in data) || (data.nextReviewAt is number && data.nextReviewAt >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -355,6 +361,19 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidParentReportReply(data, replyId, reportId) {
+      return data.keys().hasAll(['id', 'reportId', 'parentName', 'message', 'acknowledgedByTeacher', 'createdAt'])
+        && data.keys().hasOnly(['id', 'reportId', 'parentName', 'message', 'acknowledgedByTeacher', 'createdAt'])
+        && data.id == replyId
+        && data.reportId == reportId
+        && isValidId(data.id)
+        && isValidId(data.reportId)
+        && isValidString(data.parentName, 1, 80)
+        && isValidString(data.message, 1, 1500)
+        && data.acknowledgedByTeacher is bool
+        && data.createdAt is timestamp;
+    }
+
     // =========================================================================
     // COLLECTION RULES
     // =========================================================================
@@ -391,7 +410,8 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'personaMode', 'stars', 'xp', 'streakDays',
               'bestStreakDays', 'freezeTokens', 'todayStreakStatus',
-              'strongTopics', 'updatedAt'
+              'strongTopics', 'themePreference', 'dailyMicroGoalCount',
+              'helpedCount', 'updatedAt'
             ])
           )
         );
@@ -445,7 +465,7 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'questionId', 'questionIds', 'note', 'mastered', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'questionId', 'questionIds', 'note', 'mastered', 'reviewStage', 'nextReviewAt', 'updatedAt']);
         allow delete: if isValidId(itemId) && (isOwner(userId) || isAdmin());
       }
     }
@@ -719,6 +739,38 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['sentChannels', 'teacherComment', 'strengths', 'weaknesses']);
       allow delete: if isValidId(reportId) && isVerifiedUser() && (existing().teacherId == request.auth.uid || isAdmin());
+
+      match /replies/{replyId} {
+        allow get: if isValidId(reportId) && isValidId(replyId) && isSignedIn() && (
+          get(/databases/$(database)/documents/parentReports/$(reportId)).data.teacherId == request.auth.uid ||
+          get(/databases/$(database)/documents/parentReports/$(reportId)).data.studentId == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isValidId(reportId) && isSignedIn() && (
+          get(/databases/$(database)/documents/parentReports/$(reportId)).data.teacherId == request.auth.uid ||
+          get(/databases/$(database)/documents/parentReports/$(reportId)).data.studentId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isValidId(reportId)
+          && isValidId(replyId)
+          && isValidParentReportReply(incoming(), replyId, reportId)
+          && incoming().acknowledgedByTeacher == false
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/parentReports/$(reportId));
+        allow update: if isVerifiedUser()
+          && isValidId(reportId)
+          && isValidId(replyId)
+          && (get(/databases/$(database)/documents/parentReports/$(reportId)).data.teacherId == request.auth.uid || isAdmin())
+          && isValidParentReportReply(incoming(), replyId, reportId)
+          && incoming().id == existing().id
+          && incoming().reportId == existing().reportId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedByTeacher']);
+        allow delete: if isValidId(reportId) && isValidId(replyId) && isVerifiedUser() && (
+          get(/databases/$(database)/documents/parentReports/$(reportId)).data.teacherId == request.auth.uid ||
+          isAdmin()
+        );
+      }
     }
   }
 }

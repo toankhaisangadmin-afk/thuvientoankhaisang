@@ -273,6 +273,7 @@ export interface VinaTestDataLibrary {
 // =============================================================================
 
 export type PersonaMode = "student" | "teacher" | "volunteer";
+export type ThemePreference = "daylight" | "paper" | "dark";
 export type AcademicSemester = "HK1" | "HK2" | "Ôn thi THPT";
 export type TargetStudentGroup = "Chính khóa" | "Bù lỗ hổng" | "Bứt phá 9+";
 export type AssignmentGradingMode = "auto_only" | "hybrid_ai_teacher" | "teacher_official";
@@ -290,6 +291,9 @@ export interface UserProfileDoc {
   freezeTokens?: number;
   todayStreakStatus?: StreakStatus;
   strongTopics?: string[];
+  themePreference?: ThemePreference;
+  dailyMicroGoalCount?: number;
+  helpedCount?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -420,6 +424,8 @@ export interface PersonalVaultItemDoc {
   questionIds?: string[];
   note?: string;
   mastered: boolean;
+  reviewStage?: number;
+  nextReviewAt?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -470,3 +476,11 @@ export interface ParentReportDoc {
   createdAt?: unknown;
 }
 
+export interface ParentReportReplyDoc {
+  id: string;
+  reportId: string;
+  parentName: string;
+  message: string;
+  acknowledgedByTeacher: boolean;
+  createdAt?: unknown;
+}

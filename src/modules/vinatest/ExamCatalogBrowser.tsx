@@ -1,14 +1,14 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   Check,
   Copy,
   FileDown,
   FileText,
+  Loader2,
   Play,
   Search,
 } from "lucide-react";
-import catalogRaw from "./dolthpt-full-exam-catalog.json";
 import {
   downloadExamAsWordFile,
   formatCatalogSlugTitle,
@@ -20,8 +20,6 @@ import type {
   DolExamCatalog,
   MultipleChoiceQuestion,
 } from "./vinatest-types";
-
-const catalog = catalogRaw as unknown as DolExamCatalog;
 
 interface NormalizedCatalogItem extends CatalogExamEntry {
   system: "thpt" | "dgnl";
@@ -48,6 +46,8 @@ export const ExamCatalogBrowser: React.FC<ExamCatalogBrowserProps> = ({
   includeSolutionsOnExport,
   onLaunchExamPractice,
 }) => {
+  const [catalog, setCatalog] = useState<DolExamCatalog | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [systemFilter, setSystemFilter] = useState<"all" | "thpt" | "dgnl">("all");
   const [subjectFilter, setSubjectFilter] = useState<string>("all");
@@ -55,7 +55,25 @@ export const ExamCatalogBrowser: React.FC<ExamCatalogBrowserProps> = ({
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
   const pageSize = 12;
 
+  useEffect(() => {
+    let active = true;
+    import("./dolthpt-full-exam-catalog.json")
+      .then((mod) => {
+        if (!active) return;
+        const data = (mod.default ?? mod) as unknown as DolExamCatalog;
+        setCatalog(data);
+      })
+      .catch(() => {
+        if (!active) return;
+        setCatalogError("Không thể tải danh mục 2.067 đề thi. Vui lòng thử lại.");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const allEntries = useMemo<NormalizedCatalogItem[]>(() => {
+    if (!catalog) return [];
     const thpt = (catalog.thptExams || []).map((item) => ({
       ...item,
       system: "thpt" as const,
@@ -67,7 +85,7 @@ export const ExamCatalogBrowser: React.FC<ExamCatalogBrowserProps> = ({
       title: formatCatalogSlugTitle(item.slug),
     }));
     return [...thpt, ...dgnl];
-  }, []);
+  }, [catalog]);
 
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -104,6 +122,33 @@ export const ExamCatalogBrowser: React.FC<ExamCatalogBrowserProps> = ({
     }
   }
 
+  if (catalogError) {
+    return (
+      <div className="rounded-2xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-6 text-center text-xs text-red-700 dark:text-red-300">
+        {catalogError}
+      </div>
+    );
+  }
+
+  if (!catalog) {
+    return (
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 space-y-4">
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+          <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+          <span>Đang nạp danh mục 2.067 đề thi THPTQG &amp; ĐGNL...</span>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          {[1, 2, 3, 4].map((idx) => (
+            <div
+              key={idx}
+              className="h-24 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-800/50 animate-pulse"
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
@@ -116,12 +161,12 @@ export const ExamCatalogBrowser: React.FC<ExamCatalogBrowserProps> = ({
             </span>
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Gồm {catalog.totalThptExams.toLocaleString("vi-VN")} đề THPT Quốc gia / Lớp 10–11–12 và{" "}
+            Gồm {catalog.totalThptExams.toLocaleString("vi-VN")} đề THPT Quốc gia / Lớp 10–11–12 ·{" "}
             {catalog.totalDgnlExams.toLocaleString("vi-VN")} đề ĐGNL (ĐHQG TP.HCM, HSA) &amp; ĐGTD
-            Bách Khoa.
+            Bách Khoa
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-600">
+        <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-600 tabular-nums">
           <span>Hiển thị: {filteredEntries.length.toLocaleString("vi-VN")} đề</span>
         </div>
       </div>
@@ -182,7 +227,7 @@ export const ExamCatalogBrowser: React.FC<ExamCatalogBrowserProps> = ({
       {/* Results Grid */}
       {pageItems.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-xs text-slate-500">
-          Không tìm thấy đề thi nào phù hợp với từ khóa "{searchQuery}".
+          Không tìm thấy đề thi nào phù hợp với từ khóa &quot;{searchQuery}&quot;.
         </div>
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
@@ -194,20 +239,13 @@ export const ExamCatalogBrowser: React.FC<ExamCatalogBrowserProps> = ({
                 key={item.slug}
                 className="flex flex-col justify-between rounded-xl border border-slate-200 p-3.5 hover:border-blue-400 transition space-y-2.5"
               >
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
-                    <span
-                      className={`rounded px-2 py-0.5 ${
-                        item.system === "thpt"
-                          ? "bg-blue-100 text-blue-800"
-                          : "bg-indigo-100 text-indigo-800"
-                      }`}
-                    >
+                <div className="space-y-1">
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    <span className={item.system === "thpt" ? "text-blue-700 dark:text-blue-400" : "text-indigo-700 dark:text-indigo-400"}>
                       {item.system === "thpt" ? "THPT Quốc Gia" : "ĐGNL / ĐGTD"}
                     </span>
-                    <span className="rounded bg-slate-100 px-2 py-0.5 text-slate-700">
-                      {SUBJECT_LABELS[item.subjectId] || item.subjectId}
-                    </span>
+                    {" · "}
+                    <span>{SUBJECT_LABELS[item.subjectId] || item.subjectId}</span>
                   </div>
                   <div className="text-sm font-bold text-slate-900 leading-snug line-clamp-2">
                     {item.title}
@@ -228,7 +266,7 @@ export const ExamCatalogBrowser: React.FC<ExamCatalogBrowserProps> = ({
                     onClick={() =>
                       downloadExamAsWordFile(item.title, exportPool, includeSolutionsOnExport)
                     }
-                    className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-bold text-blue-700 hover:bg-blue-100 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 px-2.5 py-1.5 text-[11px] font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100 cursor-pointer"
                   >
                     <FileText className="h-3 w-3" />
                     <span>Word (.doc)</span>
@@ -238,7 +276,7 @@ export const ExamCatalogBrowser: React.FC<ExamCatalogBrowserProps> = ({
                     onClick={() =>
                       openExamPrintablePdfWindow(item.title, exportPool, includeSolutionsOnExport)
                     }
-                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-100 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 px-2.5 py-1.5 text-[11px] font-bold text-red-700 dark:text-red-300 hover:bg-red-100 cursor-pointer"
                   >
                     <FileDown className="h-3 w-3" />
                     <span>In PDF</span>
@@ -271,7 +309,7 @@ export const ExamCatalogBrowser: React.FC<ExamCatalogBrowserProps> = ({
       {/* Pagination */}
       {totalPages > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 text-xs">
-          <span className="text-slate-500">
+          <span className="text-slate-500 font-mono tabular-nums">
             Trang <strong>{safePage}</strong> / {totalPages}
           </span>
           <div className="flex items-center gap-1.5">

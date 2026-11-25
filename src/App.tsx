@@ -1,29 +1,36 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged, signInWithPopup, signOut, type User as FirebaseUser } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 import {
   ArrowRight,
+  Award,
   BookOpen,
+  CheckCircle2,
+  ClipboardCheck,
   Compass,
   Flame,
   GraduationCap,
   HeartHandshake,
   LogIn,
   LogOut,
+  Repeat,
   Snowflake,
   Sparkles,
   Star,
-  Target,
   Trophy,
   User,
   Users,
   Wand2,
   X,
 } from "lucide-react";
-import { ClassroomEcosystemPanel } from "./modules/ecosystem/ClassroomEcosystemPanel";
+import {
+  OfflineIndicator,
+  PWAInstallButton,
+  ThemeSwitcher,
+  useThemeMode,
+  type ThemeMode,
+} from "./components/ThemeAndPwaControls";
 import { ParentReportViewer } from "./modules/ecosystem/ParentReportViewer";
-import { PersonalVaultAndPeerHelpPanel } from "./modules/ecosystem/PersonalVaultAndPeerHelpPanel";
-import { TeacherStudioPanel } from "./modules/ecosystem/TeacherStudioPanel";
 import VinaTestArenaModule from "./modules/vinatest/VinaTestArenaModule";
 import seedDataRaw from "./modules/vinatest/vinatest-seed-data.json";
 import type {
@@ -61,6 +68,22 @@ import {
   updateUserProfileFields,
 } from "./services/firestoreEcosystem";
 
+const TeacherStudioPanel = lazy(() =>
+  import("./modules/ecosystem/TeacherStudioPanel").then((m) => ({
+    default: m.TeacherStudioPanel,
+  })),
+);
+const ClassroomEcosystemPanel = lazy(() =>
+  import("./modules/ecosystem/ClassroomEcosystemPanel").then((m) => ({
+    default: m.ClassroomEcosystemPanel,
+  })),
+);
+const PersonalVaultAndPeerHelpPanel = lazy(() =>
+  import("./modules/ecosystem/PersonalVaultAndPeerHelpPanel").then((m) => ({
+    default: m.PersonalVaultAndPeerHelpPanel,
+  })),
+);
+
 const seedLibrary = seedDataRaw as unknown as VinaTestDataLibrary;
 
 type MainTab = "overview" | "arena" | "studio" | "classrooms" | "vault_help";
@@ -87,12 +110,15 @@ export default function App() {
     }
   });
 
+  const { theme, setTheme } = useThemeMode();
+
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
   const [guestPersona, setGuestPersona] = useState<PersonaMode>("student");
+  const syncedThemeUidRef = useRef<string | null>(null);
 
   // Real-time Firestore collections
   const [canonicalQuestions, setCanonicalQuestions] = useState<CanonicalQuestionDoc[]>([]);
@@ -103,7 +129,8 @@ export default function App() {
   const [helpTickets, setHelpTickets] = useState<PeerHelpTicketDoc[]>([]);
   const [communityHelpers, setCommunityHelpers] = useState<UserProfileDoc[]>([]);
 
-  const [activeTab, setActiveTab] = useState<MainTab>("arena");
+  const [activeTab, setActiveTab] = useState<MainTab>("overview");
+  const [inArenaExam, setInArenaExam] = useState<boolean>(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
   const [toastNotice, setToastNotice] = useState<string | null>(null);
 
@@ -146,6 +173,7 @@ export default function App() {
         }
       } else {
         setUserProfile(null);
+        syncedThemeUidRef.current = null;
         setCanonicalQuestions([]);
         setTeacherClassrooms([]);
         setEnrolledClassRefs([]);
@@ -157,6 +185,18 @@ export default function App() {
     });
     return () => unsub();
   }, []);
+
+  // Sync user's saved themePreference once when profile arrives
+  useEffect(() => {
+    if (
+      firebaseUser &&
+      userProfile?.themePreference &&
+      syncedThemeUidRef.current !== firebaseUser.uid
+    ) {
+      syncedThemeUidRef.current = firebaseUser.uid;
+      setTheme(userProfile.themePreference);
+    }
+  }, [firebaseUser, userProfile?.themePreference, setTheme]);
 
   // Subscribe to core Firestore data when authenticated
   useEffect(() => {
@@ -203,6 +243,15 @@ export default function App() {
   useEffect(() => {
     setUserDb(loadUserDatabase(activeUid));
   }, [activeUid]);
+
+  const handleThemeChange = (next: ThemeMode) => {
+    setTheme(next);
+    if (firebaseUser) {
+      updateUserProfileFields(firebaseUser.uid, { themePreference: next }).catch(() => {
+        // Non-fatal preference sync
+      });
+    }
+  };
 
   const handleDatabaseChange = useCallback(
     (nextDb: PersistedUserDatabase) => {
@@ -310,7 +359,7 @@ export default function App() {
         note: `Chương: ${q.chapter || "Tổng hợp"}`,
         mastered: false,
       });
-      showToast("Đã lưu câu hỏi vào Thư viện riêng của bạn!");
+      showToast("Đã lưu câu hỏi vào Thư viện riêng (tự xếp lịch ôn tập giãn cách)!");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Không thể lưu câu hỏi.");
     }
@@ -357,6 +406,77 @@ export default function App() {
     };
   }, [userDb, canonicalQuestions]);
 
+  // Pool for launching 5-question micro-goal & spaced repetition sessions from Overview
+  const allQuestionPool = useMemo(() => {
+    const map = new Map<string, MultipleChoiceQuestion>();
+    for (const q of canonicalQuestions) map.set(q.id, q);
+    for (const q of seedLibrary.questions) {
+      if (!map.has(q.id)) map.set(q.id, q);
+    }
+    return Array.from(map.values());
+  }, [canonicalQuestions]);
+
+  const dueVaultItems = useMemo(() => {
+    const now = Date.now();
+    return vaultItems.filter((item) => !item.mastered && (item.nextReviewAt ?? 0) <= now);
+  }, [vaultItems]);
+
+  const launchQuick5Questions = () => {
+    const qs = allQuestionPool.filter((q) => q.content && q.content.length > 15).slice(0, 5);
+    if (qs.length === 0) {
+      setActiveTab("arena");
+      return;
+    }
+    setExternalCustomExam({
+      title: "Mục tiêu 10 phút hôm nay (5 câu trọng tâm)",
+      questions: qs,
+      nonce: Date.now(),
+    });
+    setActiveTab("arena");
+  };
+
+  const launchDueSpacedRepetition = () => {
+    const ids = new Set(dueVaultItems.map((i) => i.questionId).filter(Boolean));
+    const qs = allQuestionPool.filter((q) => ids.has(q.id));
+    if (qs.length === 0) {
+      setActiveTab("vault_help");
+      return;
+    }
+    setExternalCustomExam({
+      title: `Ôn tập giãn cách đến hạn (${qs.length} câu)`,
+      questions: qs,
+      nonce: Date.now(),
+    });
+    setActiveTab("arena");
+  };
+
+  // Role-adapted desktop navigation (4-5 links, strictly 1 row)
+  const navItems = useMemo(() => {
+    if (activePersona === "teacher") {
+      return [
+        { id: "overview" as MainTab, label: "Bảng điều khiển", shortLabel: "Trang chủ", icon: Compass },
+        { id: "studio" as MainTab, label: "Xưởng Đề", shortLabel: "Xưởng Đề", icon: Wand2 },
+        { id: "classrooms" as MainTab, label: "Lớp & Chấm bài", shortLabel: "Lớp học", icon: Users },
+        { id: "arena" as MainTab, label: "Kho Đề 2.067", shortLabel: "Kho Đề", icon: Trophy },
+        { id: "vault_help" as MainTab, label: "Hỏi đáp", shortLabel: "Hỏi đáp", icon: HeartHandshake },
+      ];
+    }
+    if (activePersona === "volunteer") {
+      return [
+        { id: "overview" as MainTab, label: "Trực chiến", shortLabel: "Trang chủ", icon: Compass },
+        { id: "vault_help" as MainTab, label: "Hàng đợi Trợ giúp", shortLabel: "Trợ giúp", icon: HeartHandshake },
+        { id: "arena" as MainTab, label: "Kho Đề 2.067", shortLabel: "Kho Đề", icon: Trophy },
+        { id: "classrooms" as MainTab, label: "Lớp học", shortLabel: "Lớp học", icon: Users },
+      ];
+    }
+    return [
+      { id: "overview" as MainTab, label: "Trang chủ", shortLabel: "Trang chủ", icon: Compass },
+      { id: "arena" as MainTab, label: "Phòng thi & Kho Đề", shortLabel: "Phòng thi", icon: Trophy },
+      { id: "classrooms" as MainTab, label: "Lớp học", shortLabel: "Lớp học", icon: Users },
+      { id: "vault_help" as MainTab, label: "Thư viện & Hỏi bài", shortLabel: "Thư viện", icon: HeartHandshake },
+    ];
+  }, [activePersona]);
+
   // If URL has ?report=<reportId>, render the shareable Parent Report card
   if (reportIdParam) {
     return (
@@ -385,46 +505,66 @@ export default function App() {
     userDb?.streak?.todayStatus ?? userProfile?.todayStreakStatus ?? "NOT_STREAK";
   const summaryGoalScore = userDb?.studyGoal?.targetScore ?? 9.0;
 
+  const dailyGoalTarget = userProfile?.dailyMicroGoalCount ?? 5;
+  const todayStr = new Date().toLocaleDateString("vi-VN");
+  const todayQuestionsDone = (userDb?.history || [])
+    .filter((h) => h.completedAt?.includes(todayStr))
+    .reduce((acc, h) => acc + (h.totalQuestions || 0), 0);
+  const dailyProgressPct = Math.min(
+    100,
+    Math.round((todayQuestionsDone / Math.max(1, dailyGoalTarget)) * 100),
+  );
+
+  const openHelpTickets = helpTickets.filter((t) => t.status === "open");
+  const myClaimedTickets = helpTickets.filter(
+    (t) => t.status === "in_progress" && t.assignedHelperId === firebaseUser?.uid,
+  );
+  const pendingSubmissions = submissions.filter((s) => s.teacherReviewStatus !== "graded");
+  const approvedBankCount = canonicalQuestions.filter(
+    (q) => q.approvalStatus === "approved",
+  ).length;
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* 3-Zone Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+      {/* Strict 1-Row 3-Zone Top Navigation Bar */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 md:px-4">
           {/* Zone 1: Brand Identity */}
-          <div className="flex items-center gap-2.5">
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-blue-700 text-white">
-              <GraduationCap className="h-5 w-5" />
+          <button
+            type="button"
+            onClick={() => setActiveTab("overview")}
+            className="flex shrink-0 items-center gap-2 text-left cursor-pointer"
+          >
+            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-blue-700 text-white">
+              <GraduationCap className="h-4.5 w-4.5" />
             </div>
-            <div>
-              <div className="text-sm font-extrabold tracking-tight text-slate-900">
+            <div className="leading-tight whitespace-nowrap">
+              <div className="text-sm font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
                 Toán Khai Sáng
               </div>
-              <div className="text-[11px] font-semibold text-slate-500">
-                toankhaisang.app · 2025–2026
+              <div className="hidden sm:block text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                toankhaisang.app
               </div>
             </div>
-          </div>
+          </button>
 
-          {/* Zone 2: 5-Pillar Primary Navigation */}
-          <nav className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
-            {[
-              { id: "overview", label: "Tổng quan", icon: Compass },
-              { id: "arena", label: "Đấu Trường & Kho Đề", icon: Trophy },
-              { id: "studio", label: "Xưởng Đề & Duyệt Chuẩn", icon: Wand2 },
-              { id: "classrooms", label: "Lớp Học & Chấm Bài", icon: Users },
-              { id: "vault_help", label: "Thư Viện & Trợ Giúp", icon: HeartHandshake },
-            ].map((item) => {
+          {/* Zone 2: Desktop Single-Row Navigation (4-5 items, whitespace-nowrap) */}
+          <nav
+            aria-label="Điều hướng chính"
+            className="hidden md:flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 overflow-x-auto"
+          >
+            {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id as MainTab)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                  onClick={() => setActiveTab(item.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition whitespace-nowrap cursor-pointer ${
                     isActive
                       ? "bg-blue-700 text-white shadow-xs"
-                      : "text-slate-700 hover:bg-white hover:text-slate-900"
+                      : "text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -434,22 +574,22 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Gamification & Firebase Auth */}
-          <div className="flex items-center gap-2">
-            <div className="hidden xl:flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700">
-              <span className="inline-flex items-center gap-1 text-amber-600 font-mono">
+          {/* Zone 3: Theme Switcher + PWA Install + Stats + Account */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <ThemeSwitcher theme={theme} onChange={handleThemeChange} />
+            <PWAInstallButton />
+
+            <div className="hidden xl:flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1 text-xs font-bold whitespace-nowrap">
+              <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-mono tabular-nums">
                 <Star className="h-3.5 w-3.5 fill-amber-500" />
                 {summaryStars}
               </span>
-              <span className="text-slate-300">|</span>
-              <span className="inline-flex items-center gap-1 text-indigo-700 font-mono">
-                <Sparkles className="h-3.5 w-3.5" />
-                {summaryXp}
-              </span>
-              <span className="text-slate-300">|</span>
+              <span className="text-slate-300 dark:text-slate-600">·</span>
               <span
-                className={`inline-flex items-center gap-1 font-mono ${
-                  summaryStreakStatus === "FREEZE" ? "text-sky-700" : "text-orange-600"
+                className={`inline-flex items-center gap-1 font-mono tabular-nums ${
+                  summaryStreakStatus === "FREEZE"
+                    ? "text-sky-600 dark:text-sky-400"
+                    : "text-orange-600 dark:text-orange-400"
                 }`}
               >
                 {summaryStreakStatus === "FREEZE" ? (
@@ -465,11 +605,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowAccountModal(true)}
-                className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-950 hover:border-emerald-500 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1.5 text-xs font-bold text-emerald-950 dark:text-emerald-100 hover:border-emerald-500 whitespace-nowrap cursor-pointer"
               >
-                <User className="h-3.5 w-3.5 text-emerald-700" />
-                <span className="max-w-28 truncate">{displayName}</span>
-                <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-extrabold text-blue-800">
+                <User className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                <span className="hidden sm:inline max-w-24 truncate">{displayName}</span>
+                <span className="rounded bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-extrabold text-blue-800 dark:text-blue-300">
                   {activePersona === "teacher"
                     ? "GV"
                     : activePersona === "volunteer"
@@ -481,20 +621,23 @@ export default function App() {
               <button
                 type="button"
                 disabled={!authReady}
-                onClick={handleGoogleSignIn}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-extrabold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                onClick={() => setShowAccountModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-blue-700 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-slate-800 dark:hover:bg-blue-600 disabled:opacity-50 whitespace-nowrap cursor-pointer"
               >
                 <LogIn className="h-3.5 w-3.5" />
-                <span>Đăng nhập Google</span>
+                <span className="hidden sm:inline">Đăng nhập</span>
+                <span className="sm:hidden">Vào</span>
               </button>
             )}
           </div>
         </div>
       </header>
 
+      <OfflineIndicator />
+
       {toastNotice && (
         <div className="mx-auto max-w-6xl px-4 pt-3">
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-900 flex items-center justify-between">
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 px-4 py-2.5 text-xs font-bold text-emerald-900 dark:text-emerald-100 flex items-center justify-between">
             <span>{toastNotice}</span>
             <button
               type="button"
@@ -510,15 +653,15 @@ export default function App() {
       {/* Account & Role Mode Modal */}
       {showAccountModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-base font-extrabold text-slate-900">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
                 Tài khoản &amp; Vai trò Hệ sinh thái
               </h3>
               <button
                 type="button"
                 onClick={() => setShowAccountModal(false)}
-                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -530,179 +673,441 @@ export default function App() {
               </div>
             )}
 
-            {firebaseUser ? (
-              <div className="space-y-4 text-xs">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <div className="font-extrabold text-sm text-slate-900">{displayName}</div>
-                  <div className="text-slate-500">{firebaseUser.email}</div>
-                  <div className="mt-1 font-mono text-[11px] font-bold text-amber-700">
-                    Mentor XP: {userProfile?.mentorXp || 0} · Sao: {summaryStars} · XP: {summaryXp}
+            <div className="space-y-4 text-xs">
+              {firebaseUser ? (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3">
+                  <div className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
+                    {displayName}
+                  </div>
+                  <div className="text-slate-500 dark:text-slate-400">{firebaseUser.email}</div>
+                  <div className="mt-1 font-mono text-[11px] font-bold text-amber-700 dark:text-amber-400">
+                    Mentor XP: {userProfile?.mentorXp || 0} · Đã giúp: {userProfile?.helpedCount || 0} · Sao:{" "}
+                    {summaryStars} · XP: {summaryXp}
                   </div>
                 </div>
-
-                <div className="space-y-2">
-                  <div className="font-extrabold text-slate-800">Chọn chế độ hiển thị chính:</div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { id: "student", label: "Học sinh" },
-                      { id: "teacher", label: "Giáo viên" },
-                      { id: "volunteer", label: "Tình nguyện viên" },
-                    ].map((roleOpt) => (
-                      <button
-                        key={roleOpt.id}
-                        type="button"
-                        onClick={() => handleSwitchPersona(roleOpt.id as PersonaMode)}
-                        className={`rounded-xl border py-2 font-extrabold cursor-pointer ${
-                          activePersona === roleOpt.id
-                            ? "border-blue-600 bg-blue-50 text-blue-900"
-                            : "border-slate-200 text-slate-700 hover:border-slate-300"
-                        }`}
-                      >
-                        {roleOpt.label}
-                      </button>
-                    ))}
-                  </div>
+              ) : (
+                <div className="space-y-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3">
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Đăng nhập Google để đồng bộ Kho Đáp án Chuẩn, Lớp học theo năm học, Bài chấm
+                    AI/Thầy, Thư viện riêng và Mạng lưới Trợ giúp.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    className="inline-flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl bg-blue-700 py-2.5 font-extrabold text-white hover:bg-blue-800 cursor-pointer"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    <span>Đăng nhập bằng Google</span>
+                  </button>
                 </div>
+              )}
 
+              <div className="space-y-2">
+                <div className="font-extrabold text-slate-800 dark:text-slate-200">
+                  Chọn giao diện theo vai trò của bạn:
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: "student", label: "Học sinh" },
+                    { id: "teacher", label: "Giáo viên" },
+                    { id: "volunteer", label: "Tình nguyện viên" },
+                  ].map((roleOpt) => (
+                    <button
+                      key={roleOpt.id}
+                      type="button"
+                      onClick={() => handleSwitchPersona(roleOpt.id as PersonaMode)}
+                      className={`min-h-[44px] rounded-xl border py-2 font-extrabold cursor-pointer ${
+                        activePersona === roleOpt.id
+                          ? "border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200"
+                          : "border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300"
+                      }`}
+                    >
+                      {roleOpt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {firebaseUser && (
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 py-2.5 font-extrabold text-red-700 hover:bg-red-100 cursor-pointer"
+                  className="inline-flex w-full min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 py-2.5 font-extrabold text-red-700 dark:text-red-300 hover:bg-red-100 cursor-pointer"
                 >
                   <LogOut className="h-4 w-4" />
                   <span>Đăng xuất tài khoản</span>
                 </button>
-              </div>
-            ) : (
-              <div className="space-y-3 text-xs">
-                <p className="text-slate-600 leading-relaxed">
-                  Đăng nhập bằng tài khoản Google để đồng bộ Kho Đáp án Chuẩn, Lớp học theo năm học,
-                  Bài chấm AI/Thầy, Thư viện riêng và Mạng lưới Trợ giúp.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleGoogleSignIn}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 py-2.5 font-extrabold text-white hover:bg-blue-800 cursor-pointer"
-                >
-                  <LogIn className="h-4 w-4" />
-                  <span>Đăng nhập bằng Google</span>
-                </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
       )}
 
       {/* Main Content */}
-      <main className="pb-12">
+      <main className="pb-20 md:pb-12">
         {activeTab === "overview" && (
           <div className="mx-auto max-w-6xl space-y-6 p-4 pt-6">
-            <section className="rounded-3xl border border-slate-200 bg-white p-6 md:p-8">
-              <div className="grid gap-6 md:grid-cols-12 items-center">
-                <div className="md:col-span-8 space-y-3">
-                  <span className="inline-flex items-center gap-1.5 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-extrabold text-blue-800">
-                    <Target className="h-3.5 w-3.5" />
-                    <span>HỆ SINH THÁI GIÁO DỤC TOÁN KHAI SÁNG 5 TRỤ CỘT</span>
-                  </span>
-                  <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 leading-tight">
-                    Chào {displayName}, sẵn sàng chinh phục mục tiêu{" "}
-                    <span className="text-blue-700">{summaryGoalScore}/10 điểm</span>
-                  </h1>
-                  <p className="text-sm text-slate-600 leading-relaxed">
-                    Nền tảng tích hợp trọn vẹn: Kho 2.067 đề thi chuẩn Bộ GD&amp;ĐT 2025–2026,
-                    Xưởng tái tạo &amp; phối trộn đề AI cho giáo viên, Lớp học theo năm học/học kỳ,
-                    Chấm bài Hybrid AI + Thầy duyệt, Báo cáo Phụ huynh qua Email/Zalo/Messenger và
-                    Mạng lưới Trợ giúp đồng đẳng.
-                  </p>
-                  <div className="flex flex-wrap gap-2.5 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("arena")}
-                      className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-blue-800 cursor-pointer"
-                    >
-                      <Trophy className="h-4 w-4" />
-                      <span>Vào Đấu Trường &amp; Kho Đề</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("studio")}
-                      className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer"
-                    >
-                      <Wand2 className="h-4 w-4 text-indigo-700" />
-                      <span>Xưởng Biên Soạn GV</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("classrooms")}
-                      className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer"
-                    >
-                      <Users className="h-4 w-4 text-blue-700" />
-                      <span>Lớp Học &amp; Chấm Bài</span>
-                    </button>
+            {/* PERSONA 1: STUDENT HOME ("Hôm nay em làm gì?" + Spaced Repetition) */}
+            {activePersona === "student" && (
+              <>
+                <section className="rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 md:p-7">
+                  <div className="grid gap-6 md:grid-cols-12 items-center">
+                    <div className="md:col-span-7 space-y-3">
+                      <div className="text-xs font-extrabold uppercase tracking-wide text-blue-700 dark:text-blue-400">
+                        Hôm nay em làm gì? · Mục tiêu {summaryGoalScore}/10
+                      </div>
+                      <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 leading-tight">
+                        Chào {displayName}, chỉ 10 phút mỗi ngày để giữ nhịp học
+                      </h1>
+                      <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                        Hoàn thành {dailyGoalTarget} câu trọng tâm hôm nay để giữ chuỗi{" "}
+                        <strong>{summaryStreak} ngày</strong> và củng cố chắc các dạng toán thường
+                        gặp.
+                      </p>
+
+                      {/* Daily Micro-goal Progress Bar */}
+                      <div className="space-y-1.5 pt-1">
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span className="text-slate-700 dark:text-slate-300">
+                            Tiến độ hôm nay
+                          </span>
+                          <span className="font-mono tabular-nums text-blue-700 dark:text-blue-400">
+                            {todayQuestionsDone}/{dailyGoalTarget} câu ({dailyProgressPct}%)
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                          <div
+                            className="h-full rounded-full bg-blue-600 transition-all"
+                            style={{ width: `${Math.max(8, dailyProgressPct)}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2.5 pt-2">
+                        <button
+                          type="button"
+                          onClick={launchQuick5Questions}
+                          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-blue-800 cursor-pointer"
+                        >
+                          <Trophy className="h-4 w-4" />
+                          <span>Luyện 5 câu ngay</span>
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("arena")}
+                          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs font-extrabold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                        >
+                          <BookOpen className="h-4 w-4 text-blue-600" />
+                          <span>Mở Kho 2.067 Đề</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("classrooms")}
+                          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs font-extrabold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                        >
+                          <Users className="h-4 w-4 text-emerald-600" />
+                          <span>Lớp học ({enrolledClassRefs.length})</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Right: Spaced Repetition Queue + Companion Stats */}
+                    <div className="md:col-span-5 space-y-3">
+                      <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/60 dark:bg-indigo-950/40 p-4 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-900 dark:text-indigo-200">
+                            <Repeat className="h-4 w-4 text-indigo-600" />
+                            <span>Ôn tập giãn cách đến hạn</span>
+                          </span>
+                          <span className="font-mono text-xs font-extrabold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                            {dueVaultItems.length} câu
+                          </span>
+                        </div>
+                        {dueVaultItems.length === 0 ? (
+                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            Chưa có câu lỗi sai đến hạn hôm nay. Khi làm bài, bấm{" "}
+                            <strong>Lưu vào Thư viện</strong> để hệ thống nhắc ôn theo chu kỳ 1 · 3 · 7 · 14 · 30 ngày.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {dueVaultItems.slice(0, 2).map((it) => (
+                              <div
+                                key={it.id}
+                                className="truncate rounded-lg bg-white dark:bg-slate-900 border border-indigo-100 dark:border-indigo-800 px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200"
+                              >
+                                • {it.title}
+                              </div>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={launchDueSpacedRepetition}
+                              className="w-full min-h-[40px] rounded-xl bg-indigo-700 py-2 text-xs font-extrabold text-white hover:bg-indigo-800 cursor-pointer"
+                            >
+                              Ôn ngay {dueVaultItems.length} câu đến hạn →
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 text-center">
+                        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3">
+                          <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                            Ví Sao
+                          </div>
+                          <div className="mt-0.5 text-lg font-extrabold text-amber-600 font-mono tabular-nums">
+                            {summaryStars}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3">
+                          <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                            Kinh nghiệm
+                          </div>
+                          <div className="mt-0.5 text-lg font-extrabold text-indigo-700 dark:text-indigo-300 font-mono tabular-nums">
+                            {summaryXp}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3">
+                          <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                            Chuỗi ngày
+                          </div>
+                          <div className="mt-0.5 text-lg font-extrabold text-orange-600 font-mono tabular-nums">
+                            {summaryStreak}d
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </>
+            )}
+
+            {/* PERSONA 2: VOLUNTEER / STUDENT MENTOR HOME */}
+            {activePersona === "volunteer" && (
+              <section className="rounded-3xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 p-6 md:p-7 space-y-5">
+                <div className="grid gap-6 md:grid-cols-12 items-center">
+                  <div className="md:col-span-7 space-y-3">
+                    <div className="text-xs font-extrabold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                      Trực chiến Hỗ trợ Đồng đẳng · Chế độ Tình nguyện viên
+                    </div>
+                    <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 leading-tight">
+                      Chào {displayName}, đang có {openHelpTickets.length} câu hỏi cần bạn gỡ rối
+                    </h1>
+                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Sử dụng gợi ý Socratic 3 bước và bộ gõ LaTeX nhanh để dẫn dắt các bạn học
+                      sinh tự tìm ra đáp án thay vì chép lời giải sẵn.
+                    </p>
+                    <div className="flex flex-wrap gap-2.5 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("vault_help")}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-700 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-800 cursor-pointer"
+                      >
+                        <HeartHandshake className="h-4 w-4" />
+                        <span>Mở Hàng đợi Trợ giúp ({openHelpTickets.length})</span>
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("arena")}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs font-extrabold text-slate-800 dark:text-slate-100 cursor-pointer"
+                      >
+                        <BookOpen className="h-4 w-4 text-blue-600" />
+                        <span>Tra cứu Kho 2.067 Đề</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="md:col-span-5 grid grid-cols-2 gap-3">
+                    <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/40 p-4">
+                      <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                        Đang chờ nhận
+                      </div>
+                      <div className="mt-1 text-2xl font-extrabold text-emerald-700 dark:text-emerald-300 font-mono tabular-nums">
+                        {openHelpTickets.length} phiếu
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4">
+                      <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                        Bạn đang kèm
+                      </div>
+                      <div className="mt-1 text-2xl font-extrabold text-blue-700 dark:text-blue-400 font-mono tabular-nums">
+                        {myClaimedTickets.length} phiếu
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4">
+                      <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                        Học sinh đã giúp
+                      </div>
+                      <div className="mt-1 text-2xl font-extrabold text-indigo-700 dark:text-indigo-300 font-mono tabular-nums">
+                        {userProfile?.helpedCount || 0} lượt
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/40 p-4">
+                      <div className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                        Mentor XP
+                      </div>
+                      <div className="mt-1 flex items-center gap-1 text-2xl font-extrabold text-amber-700 dark:text-amber-300 font-mono tabular-nums">
+                        <Award className="h-5 w-5" />
+                        {userProfile?.mentorXp || 0}
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                <div className="md:col-span-4 grid grid-cols-2 gap-3">
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                    <div className="text-xs font-bold text-slate-500">Ví Sao thưởng</div>
-                    <div className="mt-1 text-2xl font-extrabold text-amber-600 font-mono">
-                      {summaryStars}
+                {openHelpTickets.length > 0 && (
+                  <div className="border-t border-slate-200 dark:border-slate-700 pt-4 space-y-2">
+                    <div className="text-xs font-extrabold text-slate-700 dark:text-slate-300">
+                      Phiếu mới nhất đang chờ hỗ trợ:
+                    </div>
+                    <div className="grid gap-2 md:grid-cols-3">
+                      {openHelpTickets.slice(0, 3).map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setActiveTab("vault_help")}
+                          className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-left hover:border-emerald-400 cursor-pointer space-y-1"
+                        >
+                          <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                            {t.requesterName} · {t.subjectId}
+                          </div>
+                          <div className="line-clamp-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                            {t.questionContent}
+                          </div>
+                        </button>
+                      ))}
                     </div>
                   </div>
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                    <div className="text-xs font-bold text-slate-500">Điểm kinh nghiệm</div>
-                    <div className="mt-1 text-2xl font-extrabold text-indigo-700 font-mono">
-                      {summaryXp} XP
+                )}
+              </section>
+            )}
+
+            {/* PERSONA 3: TEACHER DASHBOARD HOME */}
+            {activePersona === "teacher" && (
+              <section className="rounded-3xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 p-6 md:p-7">
+                <div className="grid gap-6 md:grid-cols-12 items-center">
+                  <div className="md:col-span-7 space-y-3">
+                    <div className="text-xs font-extrabold uppercase tracking-wide text-indigo-700 dark:text-indigo-400">
+                      Bảng điều khiển Giáo viên · Quản trị Dạy học
+                    </div>
+                    <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 leading-tight">
+                      Chào thầy/cô {displayName}
+                    </h1>
+                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Biên soạn &amp; tái tạo đề 3 phần trong Xưởng Đề AI, chấm bài liên hoàn không
+                      mỏi tay và gửi báo cáo tiến độ hàng tuần cho phụ huynh chỉ với 1 chạm.
+                    </p>
+                    <div className="flex flex-wrap gap-2.5 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("classrooms")}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-blue-800 cursor-pointer"
+                      >
+                        <ClipboardCheck className="h-4 w-4" />
+                        <span>Vào Chấm liên hoàn ({pendingSubmissions.length})</span>
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("studio")}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 px-4 py-2.5 text-xs font-extrabold text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100 cursor-pointer"
+                      >
+                        <Wand2 className="h-4 w-4" />
+                        <span>Mở Xưởng Biên Soạn</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("arena")}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs font-extrabold text-slate-800 dark:text-slate-100 cursor-pointer"
+                      >
+                        <Trophy className="h-4 w-4 text-amber-600" />
+                        <span>Kho 2.067 Đề &amp; In PDF</span>
+                      </button>
                     </div>
                   </div>
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                    <div className="text-xs font-bold text-slate-500">Đáp án chuẩn Cloud</div>
-                    <div className="mt-1 text-xl font-extrabold text-emerald-700 font-mono">
-                      {canonicalQuestions.filter((q) => q.approvalStatus === "approved").length} câu
+
+                  <div className="md:col-span-5 grid grid-cols-2 gap-3">
+                    <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/40 p-4">
+                      <div className="text-xs font-bold text-amber-900 dark:text-amber-300">
+                        Bài chờ thầy chấm
+                      </div>
+                      <div className="mt-1 text-2xl font-extrabold text-amber-700 dark:text-amber-300 font-mono tabular-nums">
+                        {pendingSubmissions.length} bài
+                      </div>
                     </div>
-                  </div>
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                    <div className="text-xs font-bold text-slate-500">Phiếu trợ giúp</div>
-                    <div className="mt-1 text-xl font-extrabold text-blue-700 font-mono">
-                      {helpTickets.length} phiếu
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4">
+                      <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                        Lớp đang quản lý
+                      </div>
+                      <div className="mt-1 text-2xl font-extrabold text-blue-700 dark:text-blue-400 font-mono tabular-nums">
+                        {teacherClassrooms.length} lớp
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4">
+                      <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                        Đáp án chuẩn Cloud
+                      </div>
+                      <div className="mt-1 text-2xl font-extrabold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
+                        {approvedBankCount} câu
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4">
+                      <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                        Phiếu hỏi mở
+                      </div>
+                      <div className="mt-1 text-2xl font-extrabold text-indigo-700 dark:text-indigo-300 font-mono tabular-nums">
+                        {openHelpTickets.length} phiếu
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            </section>
+              </section>
+            )}
 
+            {/* Shared 3-Pillar Ecosystem Quick Access */}
             <section className="grid gap-4 md:grid-cols-3">
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab("studio")}
+                className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 text-left hover:border-indigo-400 transition space-y-2 cursor-pointer"
+              >
                 <Wand2 className="h-5 w-5 text-indigo-600" />
-                <h2 className="text-base font-extrabold text-slate-900">
+                <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
                   Biên Soạn Đề &amp; Kho Đáp Án Chuẩn
                 </h2>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Biến đổi tham số, phối trộn liên chủ đề, chuyển đổi định dạng 3 phần và phê duyệt
-                  đáp án chuẩn để AI chấm bài bám sát phương pháp của thầy cô.
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Biến đổi tham số, phối trộn liên chủ đề, xem trước đề 3 phần chuẩn BGD và phê
+                  duyệt đáp án chuẩn cho AI chấm bài.
                 </p>
-              </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2">
-                <BookOpen className="h-5 w-5 text-blue-600" />
-                <h2 className="text-base font-extrabold text-slate-900">
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("classrooms")}
+                className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 text-left hover:border-blue-400 transition space-y-2 cursor-pointer"
+              >
+                <CheckCircle2 className="h-5 w-5 text-blue-600" />
+                <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
                   Lớp Học 2 Chiều &amp; Báo Cáo Phụ Huynh
                 </h2>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Tổ chức lớp theo Năm học / Học kỳ, phân luồng bài giao cá nhân hóa và xuất phiếu
-                  báo cáo kết quả học tập gửi qua Email, Zalo, Messenger chỉ với 1 chạm.
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Tổ chức lớp theo Năm học / Học kỳ, chấm bài liên hoàn và gửi báo cáo kèm phản
+                  hồi 1 chạm từ Phụ huynh.
                 </p>
-              </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2">
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("vault_help")}
+                className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 text-left hover:border-emerald-400 transition space-y-2 cursor-pointer"
+              >
                 <HeartHandshake className="h-5 w-5 text-emerald-600" />
-                <h2 className="text-base font-extrabold text-slate-900">
-                  Thư Viện Riêng &amp; Kèm Cặp Đồng Đẳng
+                <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
+                  Thư Viện Ôn Tập &amp; Kèm Cặp Đồng Đẳng
                 </h2>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Học sinh tự tạo bộ đề ôn lỗi sai, mở phiếu hỏi bài khó và được ghép cặp với bạn
-                  học giỏi, tình nguyện viên hoặc thầy cô hướng dẫn từng bước.
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Tự lưu câu hỏi ôn theo chu kỳ giãn cách 1·3·7·14·30 ngày và nhận gợi ý từng bước
+                  từ bạn giỏi, TNV hoặc thầy cô.
                 </p>
-              </div>
+              </button>
             </section>
           </div>
         )}
@@ -722,55 +1127,97 @@ export default function App() {
               externalCustomExam={externalCustomExam}
               onSaveQuestionToVault={handleQuickSaveToVault}
               onRequestPeerHelp={handleQuickRequestPeerHelp}
+              onOpenTeacherStudio={() => setActiveTab("studio")}
+              onOpenClassrooms={() => setActiveTab("classrooms")}
+              onExamStateChange={setInArenaExam}
             />
           </div>
         )}
 
-        {activeTab === "studio" && (
-          <TeacherStudioPanel
-            uid={firebaseUser?.uid || null}
-            displayName={displayName}
-            canonicalQuestions={canonicalQuestions}
-            seedQuestions={seedLibrary.questions}
-            teacherClassrooms={teacherClassrooms}
-            onRequireSignIn={handleGoogleSignIn}
-            onNavigateToClassrooms={() => setActiveTab("classrooms")}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="mx-auto max-w-6xl p-6">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center text-xs font-bold text-slate-500">
+                Đang tải không gian làm việc...
+              </div>
+            </div>
+          }
+        >
+          {activeTab === "studio" && (
+            <TeacherStudioPanel
+              uid={firebaseUser?.uid || null}
+              displayName={displayName}
+              canonicalQuestions={canonicalQuestions}
+              seedQuestions={seedLibrary.questions}
+              teacherClassrooms={teacherClassrooms}
+              onRequireSignIn={handleGoogleSignIn}
+              onNavigateToClassrooms={() => setActiveTab("classrooms")}
+            />
+          )}
 
-        {activeTab === "classrooms" && (
-          <ClassroomEcosystemPanel
-            uid={firebaseUser?.uid || null}
-            displayName={displayName}
-            personaMode={activePersona}
-            teacherClassrooms={teacherClassrooms}
-            enrolledClassRefs={enrolledClassRefs}
-            submissions={submissions}
-            canonicalQuestions={canonicalQuestions}
-            seedQuestions={seedLibrary.questions}
-            onRequireSignIn={handleGoogleSignIn}
-            onPreviewReport={(id) => setReportIdParam(id)}
-          />
-        )}
+          {activeTab === "classrooms" && (
+            <ClassroomEcosystemPanel
+              uid={firebaseUser?.uid || null}
+              displayName={displayName}
+              personaMode={activePersona}
+              teacherClassrooms={teacherClassrooms}
+              enrolledClassRefs={enrolledClassRefs}
+              submissions={submissions}
+              canonicalQuestions={canonicalQuestions}
+              seedQuestions={seedLibrary.questions}
+              onRequireSignIn={handleGoogleSignIn}
+              onPreviewReport={(id) => setReportIdParam(id)}
+            />
+          )}
 
-        {activeTab === "vault_help" && (
-          <PersonalVaultAndPeerHelpPanel
-            uid={firebaseUser?.uid || null}
-            displayName={displayName}
-            personaMode={activePersona}
-            vaultItems={vaultItems}
-            helpTickets={helpTickets}
-            communityHelpers={communityHelpers}
-            canonicalQuestions={canonicalQuestions}
-            seedQuestions={seedLibrary.questions}
-            onRequireSignIn={handleGoogleSignIn}
-            onPracticeQuestions={(title, questions) => {
-              setExternalCustomExam({ title, questions, nonce: Date.now() });
-              setActiveTab("arena");
-            }}
-          />
-        )}
+          {activeTab === "vault_help" && (
+            <PersonalVaultAndPeerHelpPanel
+              uid={firebaseUser?.uid || null}
+              displayName={displayName}
+              personaMode={activePersona}
+              vaultItems={vaultItems}
+              helpTickets={helpTickets}
+              communityHelpers={communityHelpers}
+              canonicalQuestions={canonicalQuestions}
+              seedQuestions={seedLibrary.questions}
+              onRequireSignIn={handleGoogleSignIn}
+              onPracticeQuestions={(title, questions) => {
+                setExternalCustomExam({ title, questions, nonce: Date.now() });
+                setActiveTab("arena");
+              }}
+            />
+          )}
+        </Suspense>
       </main>
+
+      {/* Mobile Sticky Bottom Thumb Bar (Hidden inside active Zen CBT Exam Room) */}
+      {!inArenaExam && (
+        <nav
+          aria-label="Điều hướng di động"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 grid h-16 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs"
+          style={{ gridTemplateColumns: `repeat(${Math.min(5, navItems.length)}, minmax(0, 1fr))` }}
+        >
+          {navItems.slice(0, 5).map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-extrabold transition cursor-pointer ${
+                  isActive
+                    ? "text-blue-700 dark:text-blue-400"
+                    : "text-slate-600 dark:text-slate-400"
+                }`}
+              >
+                <Icon className="h-4.5 w-4.5" />
+                <span className="truncate max-w-full">{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
     </div>
   );
 }

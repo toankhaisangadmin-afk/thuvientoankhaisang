@@ -15,10 +15,9 @@ import {
   FileText,
   Flag,
   Flame,
-  GraduationCap,
   HandHelping,
   History,
-  MessageSquare,
+  Keyboard,
   NotebookPen,
   Play,
   Send,
@@ -30,10 +29,11 @@ import {
   Trophy,
   Upload,
   Users,
+  Wand2,
   X,
 } from "lucide-react";
 import { ExamCatalogBrowser } from "./ExamCatalogBrowser";
-import { cleanMathAndRscText, MathRenderer, QuestionImage } from "./MathRenderer";
+import { MathRenderer, QuestionImage } from "./MathRenderer";
 import {
   analyzeMicroSkillWarehouse,
   buildCustomMatrixExam,
@@ -46,7 +46,6 @@ import {
 } from "./vinatest-importer";
 import seedDataRaw from "./vinatest-seed-data.json";
 import type {
-  ClassroomItem,
   ExamAttemptRecord,
   MultipleChoiceQuestion,
   PersistedUserDatabase,
@@ -55,7 +54,6 @@ import type {
   StreakDayRecord,
   StreakState,
   StudyGoalConfig,
-  UserRoleMode,
   VinaTestDataLibrary,
 } from "./vinatest-types";
 
@@ -94,6 +92,12 @@ export interface VinaTestArenaProps {
   onSaveQuestionToVault?: (question: MultipleChoiceQuestion) => void;
   /** Mở phiếu nhờ bạn giỏi / tình nguyện viên / thầy cô trợ giúp câu hỏi */
   onRequestPeerHelp?: (question: MultipleChoiceQuestion) => void;
+  /** Chuyển nhanh sang Xưởng Đề Cloud của Giáo viên */
+  onOpenTeacherStudio?: () => void;
+  /** Chuyển nhanh sang Lớp Học Cloud 2 chiều */
+  onOpenClassrooms?: () => void;
+  /** Báo cho App shell biết khi học sinh đang vào phòng thi CBT Zen */
+  onExamStateChange?: (inExam: boolean) => void;
 }
 
 interface AiChatMessage {
@@ -154,6 +158,9 @@ export default function VinaTestArenaModule({
   externalCustomExam,
   onSaveQuestionToVault,
   onRequestPeerHelp,
+  onOpenTeacherStudio,
+  onOpenClassrooms,
+  onExamStateChange,
 }: VinaTestArenaProps) {
   const defaultGoal: StudyGoalConfig = initialLibrary.defaultStudyGoal || {
     targetExamName: "Kỳ thi Tốt nghiệp THPT & ĐGNL 2027",
@@ -167,7 +174,6 @@ export default function VinaTestArenaModule({
   const [library, setLibrary] = useState<VinaTestDataLibrary>(
     () => initialDatabase?.library || initialLibrary,
   );
-  const [role, setRole] = useState<UserRoleMode>("student");
   const [stars, setStars] = useState<number>(
     () => initialDatabase?.stars ?? initialLibrary.starRules.initialStars,
   );
@@ -183,7 +189,7 @@ export default function VinaTestArenaModule({
   );
 
   const [activeNav, setActiveNav] = useState<
-    "tracks" | "catalog" | "pvp" | "analytics" | "classrooms" | "history"
+    "tracks" | "catalog" | "pvp" | "analytics" | "matrix" | "history"
   >("tracks");
 
   // Community vs Personal Stats widget tab
@@ -201,6 +207,8 @@ export default function VinaTestArenaModule({
   // Quiz / Exam session state (3 Phần: MCQ, Đúng/Sai 4 ý, Trả lời ngắn)
   const [pvpFilterKind, setPvpFilterKind] = useState<"all" | QuestionKind>("theory");
   const [activeQuestions, setActiveQuestions] = useState<MultipleChoiceQuestion[]>([]);
+  const [focusedQuestionIdx, setFocusedQuestionIdx] = useState<number>(0);
+  const questionCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [userAnswers, setUserAnswers] = useState<Record<string, "A" | "B" | "C" | "D">>({});
   const [tfAnswers, setTfAnswers] = useState<Record<string, Record<string, boolean>>>({});
   const [shortAnswers, setShortAnswers] = useState<Record<string, string>>({});
@@ -221,14 +229,7 @@ export default function VinaTestArenaModule({
   const [showScratchpad, setShowScratchpad] = useState<boolean>(false);
   const [scratchpadText, setScratchpadText] = useState<string>("");
 
-  // Classroom & Anonymous Q&A state
-  const [classSearch, setClassSearch] = useState<string>("");
-  const [activeClassId, setActiveClassId] = useState<string>(initialLibrary.classrooms[0]?.id || "");
-  const [newQuestionText, setNewQuestionText] = useState<string>("");
-  const [postAnonymously, setPostAnonymously] = useState<boolean>(true);
-  const [replyTexts, setReplyTexts] = useState<Record<string, string>>({});
-
-  // Teacher Import / Upload, Export Options & Custom Matrix Exam Builder state
+  // Matrix Builder, Export Options & Import state
   const [rawPasteText, setRawPasteText] = useState<string>("");
   const [importNotice, setImportNotice] = useState<string>("");
   const [includeSolutionsExport, setIncludeSolutionsExport] = useState<boolean>(true);
@@ -277,6 +278,11 @@ export default function VinaTestArenaModule({
   // Live countdown timer for timed CBT sessions
   const inExamView = (activeNav === "tracks" && selectedMode !== "overview") || activeNav === "pvp";
   useEffect(() => {
+    onExamStateChange?.(inExamView);
+    return () => onExamStateChange?.(false);
+  }, [inExamView, onExamStateChange]);
+
+  useEffect(() => {
     if (!inExamView || isSubmitted || executionMode === "chill_step" || remainingSeconds <= 0) {
       return;
     }
@@ -291,6 +297,79 @@ export default function VinaTestArenaModule({
     }, 1000);
     return () => window.clearInterval(timer);
   }, [inExamView, isSubmitted, executionMode, remainingSeconds]);
+
+  // Keyboard shortcuts inside Zen CBT Exam Room (1-4 select A-D, arrows navigate, M flags)
+  useEffect(() => {
+    if (!inExamView || isSubmitted || activeQuestions.length === 0) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const q = activeQuestions[focusedQuestionIdx];
+      if (!q) return;
+
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        e.preventDefault();
+        const nextIdx = Math.min(activeQuestions.length - 1, focusedQuestionIdx + 1);
+        setFocusedQuestionIdx(nextIdx);
+        const nextQ = activeQuestions[nextIdx];
+        if (nextQ) {
+          questionCardRefs.current[nextQ.id]?.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+        }
+        return;
+      }
+
+      if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const prevIdx = Math.max(0, focusedQuestionIdx - 1);
+        setFocusedQuestionIdx(prevIdx);
+        const prevQ = activeQuestions[prevIdx];
+        if (prevQ) {
+          questionCardRefs.current[prevQ.id]?.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+        }
+        return;
+      }
+
+      if (e.key === "m" || e.key === "M") {
+        e.preventDefault();
+        setFlaggedQuestionIds((prev) => ({ ...prev, [q.id]: !prev[q.id] }));
+        return;
+      }
+
+      if ((q.format || "mcq") === "mcq" && ["1", "2", "3", "4"].includes(e.key)) {
+        const optionMap: Record<string, "A" | "B" | "C" | "D"> = {
+          "1": "A",
+          "2": "B",
+          "3": "C",
+          "4": "D",
+        };
+        const chosenOpt = optionMap[e.key];
+        if (chosenOpt && q.options?.some((o) => o.id === chosenOpt)) {
+          e.preventDefault();
+          setUserAnswers((prev) => ({ ...prev, [q.id]: chosenOpt }));
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [inExamView, isSubmitted, activeQuestions, focusedQuestionIdx]);
 
   const referralCode =
     currentUser?.phoneNumber || currentUser?.uid?.slice(0, 10).toUpperCase() || "0368937458";
@@ -324,22 +403,6 @@ export default function VinaTestArenaModule({
     () => analyzeMicroSkillWarehouse(library.questions, currentSubject.id),
     [library.questions, currentSubject.id],
   );
-
-  const activeClassroom: ClassroomItem | undefined = useMemo(
-    () => library.classrooms.find((c) => c.id === activeClassId) || library.classrooms[0],
-    [library.classrooms, activeClassId],
-  );
-
-  const filteredClassrooms = useMemo(() => {
-    const q = classSearch.trim().toLowerCase();
-    if (!q) return library.classrooms;
-    return library.classrooms.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.code.toLowerCase().includes(q) ||
-        c.subjects.some((s) => s.toLowerCase().includes(q)),
-    );
-  }, [library.classrooms, classSearch]);
 
   // Evaluate Scientific Calculator expression safely
   function evaluateCalculator() {
@@ -451,6 +514,7 @@ export default function VinaTestArenaModule({
 
     const count = mode === "pvp_battle" ? 5 : Math.min(22, pool.length);
     setActiveQuestions(pool.slice(0, count));
+    setFocusedQuestionIdx(0);
     setUserAnswers({});
     setTfAnswers({});
     setShortAnswers({});
@@ -468,6 +532,7 @@ export default function VinaTestArenaModule({
   useEffect(() => {
     if (!externalCustomExam || externalCustomExam.questions.length === 0) return;
     setActiveQuestions(externalCustomExam.questions);
+    setFocusedQuestionIdx(0);
     setUserAnswers({});
     setTfAnswers({});
     setShortAnswers({});
@@ -637,6 +702,7 @@ export default function VinaTestArenaModule({
     });
     if (customQs.length === 0) return;
     setActiveQuestions(customQs);
+    setFocusedQuestionIdx(0);
     setUserAnswers({});
     setTfAnswers({});
     setShortAnswers({});
@@ -651,61 +717,6 @@ export default function VinaTestArenaModule({
         : `Đề Ma Trận ${currentSubject.name} (${customQs.length} câu)`,
     );
     setActiveNav("tracks");
-  }
-
-  function handlePostClassroomQuestion(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newQuestionText.trim() || !activeClassroom) return;
-    const newDisc = {
-      id: `disc-${Date.now()}`,
-      isAnonymous: postAnonymously,
-      authorAlias: postAnonymously ? "Chế độ ẩn danh" : displayName,
-      content: newQuestionText.trim(),
-      createdAt: new Date().toLocaleString("vi-VN"),
-      comments: [],
-    };
-    setLibrary((prev) => ({
-      ...prev,
-      classrooms: prev.classrooms.map((c) =>
-        c.id === activeClassroom.id
-          ? { ...c, discussions: [newDisc, ...c.discussions] }
-          : c,
-      ),
-    }));
-    setNewQuestionText("");
-  }
-
-  function handleAddComment(discussionId: string) {
-    const text = (replyTexts[discussionId] || "").trim();
-    if (!text || !activeClassroom) return;
-    setLibrary((prev) => ({
-      ...prev,
-      classrooms: prev.classrooms.map((c) =>
-        c.id === activeClassroom.id
-          ? {
-              ...c,
-              discussions: c.discussions.map((d) =>
-                d.id === discussionId
-                  ? {
-                      ...d,
-                      comments: [
-                        ...d.comments,
-                        {
-                          id: `cm-${Date.now()}`,
-                          authorName:
-                            role === "teacher" ? `${displayName} (Giáo viên)` : displayName,
-                          isTeacher: role === "teacher",
-                          content: text,
-                        },
-                      ],
-                    }
-                  : d,
-              ),
-            }
-          : c,
-      ),
-    }));
-    setReplyTexts((prev) => ({ ...prev, [discussionId]: "" }));
   }
 
   function handleImportRawText(e: React.FormEvent) {
@@ -750,216 +761,226 @@ export default function VinaTestArenaModule({
       ? Number((history.reduce((s, h) => s + h.score10, 0) / history.length).toFixed(1))
       : 0;
 
+  const isQuestionAnswered = (q: MultipleChoiceQuestion): boolean => {
+    const fmt = q.format || "mcq";
+    if (fmt === "short_answer") return Boolean((shortAnswers[q.id] || "").trim());
+    if (fmt === "true_false") {
+      return Boolean(tfAnswers[q.id] && Object.keys(tfAnswers[q.id]).length > 0);
+    }
+    return Boolean(userAnswers[q.id]);
+  };
+
+  const scrollToQuestion = (idx: number) => {
+    setFocusedQuestionIdx(idx);
+    const targetQ = activeQuestions[idx];
+    if (targetQ) {
+      questionCardRefs.current[targetQ.id]?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+  };
+
   return (
-    <div className="mx-auto max-w-6xl space-y-5 p-4 text-slate-900">
+    <div className="mx-auto max-w-6xl space-y-5 p-4 text-slate-900 dark:text-slate-100">
       {/* =====================================================================
-          1. TOP GAMIFIED COMMAND BAR (Hợp nhất NK-VinaTest + Streak 3 trạng thái)
+          1. COMPACT THEME-AWARE ARENA BAR (Ẩn trong chế độ Zen Phòng thi)
          ===================================================================== */}
-      <div className="rounded-3xl bg-gradient-to-r from-blue-700 via-indigo-700 to-blue-800 p-5 text-white shadow-md">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          {/* User Identity + Stars + XP + 3-State Streak + Countdown */}
-          <div className="flex items-center gap-3.5">
-            <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-white/15 text-xl font-extrabold border border-white/20">
-              {displayName
-                .split(" ")
-                .slice(-2)
-                .map((w) => w[0])
-                .join("")
-                .toUpperCase() || "KS"}
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-extrabold">{displayName}</h2>
-                <button
-                  type="button"
-                  onClick={() => setShowStarRulesModal(true)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-0.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
-                >
-                  <Star className="h-3.5 w-3.5 fill-slate-950" />
-                  <span>{stars} sao</span>
-                </button>
-                <span className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-0.5 text-xs font-bold text-white font-mono">
-                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                  <span>{xp} XP</span>
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-0.5 text-xs font-extrabold ${
-                    streak.todayStatus === "STREAK"
-                      ? "bg-orange-500 text-white"
-                      : streak.todayStatus === "FREEZE"
-                        ? "bg-sky-400 text-slate-950"
-                        : "bg-white/15 text-blue-100"
-                  }`}
-                >
-                  {streak.todayStatus === "FREEZE" ? (
-                    <Snowflake className="h-3.5 w-3.5" />
-                  ) : (
-                    <Flame className="h-3.5 w-3.5" />
-                  )}
-                  <span>
-                    Streak: {streak.currentStreakDays} ngày ·{" "}
-                    {streak.todayStatus === "STREAK"
-                      ? "STREAK"
-                      : streak.todayStatus === "FREEZE"
-                        ? "FREEZE"
-                        : "NOT_STREAK"}
+      {!inExamView && (
+        <div className="rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-blue-700 text-lg font-extrabold text-white">
+                {displayName
+                  .split(" ")
+                  .slice(-2)
+                  .map((w) => w[0])
+                  .join("")
+                  .toUpperCase() || "KS"}
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base md:text-lg font-extrabold text-slate-900 dark:text-slate-100">
+                    {displayName}
+                  </h2>
+                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowStarRulesModal(true)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-100 dark:bg-amber-900/40 px-2.5 py-0.5 text-xs font-extrabold text-amber-900 dark:text-amber-200 hover:bg-amber-200 cursor-pointer font-mono tabular-nums"
+                  >
+                    <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-600" />
+                    <span>{stars} sao</span>
+                  </button>
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-indigo-700 dark:text-indigo-300 font-mono tabular-nums">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{xp} XP</span>
                   </span>
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-blue-100">
-                  <Clock className="h-3 w-3" />
-                  <span>Còn {daysUntilExam} ngày tới kỳ thi</span>
-                </span>
+                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-extrabold font-mono tabular-nums ${
+                      streak.todayStatus === "STREAK"
+                        ? "bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-200"
+                        : streak.todayStatus === "FREEZE"
+                          ? "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-200"
+                          : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    }`}
+                  >
+                    {streak.todayStatus === "FREEZE" ? (
+                      <Snowflake className="h-3.5 w-3.5" />
+                    ) : (
+                      <Flame className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {streak.currentStreakDays} ngày ({streak.todayStatus})
+                    </span>
+                  </span>
+                  <span className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>Còn {daysUntilExam} ngày tới kỳ thi</span>
+                  </span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-mono font-semibold">Mã GT: {referralCode}</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowStarRulesModal(true)}
+                    className="font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    Quy tắc sao &amp; Giới thiệu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={activateStreakFreeze}
+                    className="inline-flex items-center gap-1 font-semibold text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
+                  >
+                    <Snowflake className="h-3.5 w-3.5" />
+                    <span>Đóng băng Streak ({streak.freezeTokens} thẻ)</span>
+                  </button>
+                </div>
               </div>
-              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-blue-100">
-                <span className="font-mono font-semibold">Mã GT: {referralCode}</span>
+            </div>
+
+            {/* Direct links to Unified Cloud Studio & Cloud Classrooms */}
+            <div className="flex flex-wrap items-center gap-2">
+              {onOpenTeacherStudio && (
                 <button
                   type="button"
-                  onClick={() => setShowStarRulesModal(true)}
-                  className="rounded-lg border border-white/25 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold hover:bg-white/20 cursor-pointer"
+                  onClick={onOpenTeacherStudio}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 dark:border-indigo-700 bg-indigo-50/70 dark:bg-indigo-950/40 px-3 py-2 text-xs font-extrabold text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 cursor-pointer"
                 >
-                  Quy tắc sao &amp; Giới thiệu bạn bè
+                  <Wand2 className="h-3.5 w-3.5" />
+                  <span>Xưởng Đề GV</span>
                 </button>
+              )}
+              {onOpenClassrooms && (
                 <button
                   type="button"
-                  onClick={activateStreakFreeze}
-                  className="inline-flex items-center gap-1 rounded-lg border border-sky-300/40 bg-sky-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-sky-100 hover:bg-sky-500/30 cursor-pointer"
+                  onClick={onOpenClassrooms}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-extrabold text-slate-700 dark:text-slate-200 hover:border-blue-400 cursor-pointer"
                 >
-                  <Snowflake className="h-3 w-3" />
-                  <span>Đóng băng Streak ({streak.freezeTokens} thẻ)</span>
+                  <Users className="h-3.5 w-3.5 text-blue-600" />
+                  <span>Lớp Học Cloud</span>
                 </button>
-              </div>
+              )}
             </div>
           </div>
 
-          {/* 1-Click Role Switcher: Giáo viên <-> Học sinh */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl bg-black/25 p-1">
+          {streakNotice && (
+            <div className="flex items-center justify-between rounded-xl border border-sky-200 bg-sky-50 dark:border-sky-800 dark:bg-sky-950/50 px-3 py-2 text-xs font-semibold text-sky-900 dark:text-sky-100">
+              <span>{streakNotice}</span>
               <button
                 type="button"
-                onClick={() => setRole("student")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
-                  role === "student"
-                    ? "bg-white text-blue-700 shadow-xs"
-                    : "text-blue-100 hover:text-white"
-                }`}
+                onClick={() => setStreakNotice("")}
+                className="text-sky-700 dark:text-sky-300 hover:underline cursor-pointer"
               >
-                <GraduationCap className="h-3.5 w-3.5" />
-                <span>Phần học sinh</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setRole("teacher")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
-                  role === "teacher"
-                    ? "bg-white text-blue-700 shadow-xs"
-                    : "text-blue-100 hover:text-white"
-                }`}
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span>Phần giáo viên (Kho đề Word/PDF)</span>
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
-          </div>
-        </div>
+          )}
 
-        {streakNotice && (
-          <div className="mt-3 flex items-center justify-between rounded-xl bg-white/15 px-3 py-2 text-xs font-semibold text-white">
-            <span>{streakNotice}</span>
+          {/* Clean single-level sub-navigation */}
+          <div className="flex flex-wrap gap-2 border-t border-slate-200 dark:border-slate-700 pt-3 text-xs font-bold">
             <button
               type="button"
-              onClick={() => setStreakNotice("")}
-              className="text-white/80 hover:text-white cursor-pointer"
+              onClick={() => {
+                setActiveNav("tracks");
+                setSelectedMode("overview");
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 transition cursor-pointer ${
+                activeNav === "tracks"
+                  ? "bg-blue-700 text-white"
+                  : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+              }`}
             >
-              <X className="h-3.5 w-3.5" />
+              <Target className="h-3.5 w-3.5" />
+              <span>Lộ trình &amp; Phòng thi ({library.tracks.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveNav("catalog")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 transition cursor-pointer ${
+                activeNav === "catalog"
+                  ? "bg-blue-700 text-white"
+                  : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>Kho 2.067 Đề Thi</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveNav("pvp");
+                startSession("pvp_battle", "pvp_5q", pvpFilterKind);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 transition cursor-pointer bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-amber-100"
+            >
+              <Trophy className="h-3.5 w-3.5" />
+              <span>Thách đấu 5 câu</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveNav("analytics")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 transition cursor-pointer ${
+                activeNav === "analytics"
+                  ? "bg-emerald-600 text-white"
+                  : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+              <span>Vi kỹ năng &amp; Điểm yếu</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveNav("matrix")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 transition cursor-pointer ${
+                activeNav === "matrix"
+                  ? "bg-indigo-700 text-white"
+                  : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>Rút đề Ma trận &amp; In Word/PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveNav("history")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 transition cursor-pointer ${
+                activeNav === "history"
+                  ? "bg-blue-700 text-white"
+                  : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+              }`}
+            >
+              <History className="h-3.5 w-3.5" />
+              <span>Lịch sử thi ({history.length})</span>
             </button>
           </div>
-        )}
-
-        {/* Sub-navigation tabs */}
-        <div className="mt-4 flex flex-wrap gap-2 border-t border-white/15 pt-3 text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveNav("tracks");
-              setSelectedMode("overview");
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 transition cursor-pointer ${
-              activeNav === "tracks"
-                ? "bg-white text-blue-700"
-                : "bg-white/10 text-white hover:bg-white/20"
-            }`}
-          >
-            <Target className="h-3.5 w-3.5" />
-            <span>Lộ trình &amp; Phòng thi ({library.tracks.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveNav("catalog")}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 transition cursor-pointer ${
-              activeNav === "catalog"
-                ? "bg-white text-blue-700"
-                : "bg-white/10 text-white hover:bg-white/20"
-            }`}
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            <span>Kho 2.067 Đề Thi</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveNav("pvp");
-              startSession("pvp_battle", "pvp_5q", pvpFilterKind);
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 transition cursor-pointer ${
-              activeNav === "pvp"
-                ? "bg-amber-400 text-slate-950"
-                : "bg-white/10 text-white hover:bg-white/20"
-            }`}
-          >
-            <Trophy className="h-3.5 w-3.5" />
-            <span>Thách đấu nhận sao (5 câu)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveNav("analytics")}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 transition cursor-pointer ${
-              activeNav === "analytics"
-                ? "bg-emerald-400 text-slate-950"
-                : "bg-white/10 text-white hover:bg-white/20"
-            }`}
-          >
-            <BarChart3 className="h-3.5 w-3.5" />
-            <span>Quản lý luyện tập &amp; Vi kỹ năng</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveNav("classrooms")}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 transition cursor-pointer ${
-              activeNav === "classrooms"
-                ? "bg-white text-blue-700"
-                : "bg-white/10 text-white hover:bg-white/20"
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" />
-            <span>Lớp học &amp; Hỏi đáp ẩn danh ({library.classrooms.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveNav("history")}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 transition cursor-pointer ${
-              activeNav === "history"
-                ? "bg-white text-blue-700"
-                : "bg-white/10 text-white hover:bg-white/20"
-            }`}
-          >
-            <History className="h-3.5 w-3.5" />
-            <span>Lịch sử thi ({history.length})</span>
-          </button>
         </div>
-      </div>
+      )}
 
       {/* Modal: Quy tắc tính sao & Giới thiệu bạn bè */}
-      {showStarRulesModal && (
+      {showStarRulesModal && !inExamView && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-xs space-y-3">
           <div className="flex items-center justify-between border-b border-amber-200 pb-2">
             <h3 className="flex items-center gap-1.5 text-sm font-extrabold text-amber-950">
@@ -1008,9 +1029,9 @@ export default function VinaTestArenaModule({
       )}
 
       {/* =====================================================================
-          2. PHẦN GIÁO VIÊN: KHO ĐỀ PDF / WORD & TRÌNH RÚT ĐỀ THEO MA TRẬN 3 PHẦN
+          2. RÚT ĐỀ MA TRẬN 3 PHẦN, KHO XUẤT WORD/PDF & IMPORT DỮ LIỆU
          ===================================================================== */}
-      {role === "teacher" && (
+      {activeNav === "matrix" && !inExamView && (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs">
             <div className="font-bold text-slate-800">
@@ -1097,7 +1118,6 @@ export default function VinaTestArenaModule({
                         <button
                           type="button"
                           onClick={() => {
-                            setRole("student");
                             setActiveNav("tracks");
                             startSession("mock_exam", "chill_step", "all", doc.subjectId, doc.title);
                           }}
@@ -1295,13 +1315,13 @@ export default function VinaTestArenaModule({
       {/* =====================================================================
           2B. DANH MỤC 2.067 ĐỀ THI THẬT (THPTQG + ĐGNL/ĐGTD)
          ===================================================================== */}
-      {activeNav === "catalog" && (
+      {activeNav === "catalog" && !inExamView && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs">
-            <span className="font-bold text-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-3 text-xs">
+            <span className="font-bold text-slate-800 dark:text-slate-200">
               Tùy chọn xuất Word / In PDF từ Danh mục 2.067 đề:
             </span>
-            <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+            <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
                 checked={includeSolutionsExport}
@@ -1324,7 +1344,7 @@ export default function VinaTestArenaModule({
       {/* =====================================================================
           3. PHẦN HỌC SINH: WIDGET CỘNG ĐỒNG VS CỦA BẠN + 4 LỘ TRÌNH + DUAL-MODE
          ===================================================================== */}
-      {activeNav === "tracks" && (
+      {activeNav === "tracks" && !inExamView && (
         <div className="space-y-5">
           {/* Dual-Tab Stats Widget: Cộng đồng vs Của bạn */}
           <div className="rounded-2xl border border-slate-200 bg-white p-4">
@@ -1611,24 +1631,25 @@ export default function VinaTestArenaModule({
       )}
 
       {/* =====================================================================
-          4. PHÒNG THI CBT TƯƠNG TÁC (3 Dạng câu hỏi + KaTeX + Casio + Bảng Nháp + AI Socratic)
+          4. PHÒNG THI CBT ZEN (Bảng câu hỏi 1..N + Phím tắt 1-4 / Mũi tên / M)
          ===================================================================== */}
       {inExamView && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 md:p-5 space-y-5">
           {/* Top CBT Exam Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-3">
             <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-bold uppercase text-blue-600">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-bold uppercase text-blue-700 dark:text-blue-400">
                   {currentTrack.title} · Môn {currentSubject.name}
                 </span>
+                <span className="text-slate-300 dark:text-slate-600">·</span>
                 <span
-                  className={`rounded-md px-2.5 py-0.5 text-[11px] font-extrabold ${
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-extrabold font-mono tabular-nums ${
                     executionMode === "chill_step"
-                      ? "bg-emerald-100 text-emerald-800"
+                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
                       : executionMode === "serious_timed"
-                        ? "bg-red-100 text-red-800"
-                        : "bg-amber-100 text-amber-900"
+                        ? "bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-200"
+                        : "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
                   }`}
                 >
                   {executionMode === "chill_step"
@@ -1638,7 +1659,7 @@ export default function VinaTestArenaModule({
                       : `Thách đấu 5 câu · ${formatTimer(remainingSeconds)}`}
                 </span>
               </div>
-              <h3 className="mt-1 text-lg font-extrabold text-slate-900">
+              <h3 className="mt-1 text-base md:text-lg font-extrabold text-slate-900 dark:text-slate-100">
                 {sessionTitle ||
                   (selectedMode === "pvp_battle"
                     ? `Phòng Thách đấu nhận sao (${activeQuestions.length} câu)`
@@ -1659,7 +1680,7 @@ export default function VinaTestArenaModule({
                     true,
                   )
                 }
-                className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 cursor-pointer"
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 cursor-pointer"
               >
                 <FileText className="h-3.5 w-3.5" />
                 <span>Tải Word</span>
@@ -1673,7 +1694,7 @@ export default function VinaTestArenaModule({
                     true,
                   )
                 }
-                className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 cursor-pointer"
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 cursor-pointer"
               >
                 <FileDown className="h-3.5 w-3.5" />
                 <span>In PDF</span>
@@ -1681,7 +1702,7 @@ export default function VinaTestArenaModule({
               <button
                 type="button"
                 onClick={() => setShowCalculator((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                   showCalculator
                     ? "border-blue-600 bg-blue-50 text-blue-800"
                     : "border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-400"
@@ -1693,7 +1714,7 @@ export default function VinaTestArenaModule({
               <button
                 type="button"
                 onClick={() => setShowScratchpad((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                   showScratchpad
                     ? "border-amber-600 bg-amber-50 text-amber-900"
                     : "border-slate-200 bg-slate-50 text-slate-700 hover:border-amber-400"
@@ -1708,16 +1729,16 @@ export default function VinaTestArenaModule({
                   setSelectedMode("overview");
                   setActiveNav("tracks");
                 }}
-                className="rounded-xl border border-slate-300 px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-600 px-3.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
               >
-                ← Quay lại
+                ← Thoát phòng thi
               </button>
             </div>
           </div>
 
           {/* Floating / Inline Scientific Calculator & Scratchpad Drawer */}
           {(showCalculator || showScratchpad) && (
-            <div className="grid gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-2">
+            <div className="grid gap-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 md:grid-cols-2">
               {showCalculator && (
                 <div className="rounded-xl border border-slate-800 bg-slate-900 p-3.5 text-white space-y-2.5">
                   <div className="flex items-center justify-between text-xs text-slate-400">
@@ -1797,12 +1818,14 @@ export default function VinaTestArenaModule({
             </div>
           )}
 
-          {/* Questions List */}
-          <div className="space-y-4">
+          {/* 12-Col Zen CBT Layout: 9-Col Questions + 3-Col Sticky Question Navigator Grid */}
+          <div className="grid gap-5 lg:grid-cols-12 items-start">
+            <div className="lg:col-span-9 space-y-4">
             {activeQuestions.map((q, idx) => {
               const fmt = q.format || "mcq";
               const picked = userAnswers[q.id];
               const isFlagged = Boolean(flaggedQuestionIds[q.id]);
+              const isFocused = focusedQuestionIdx === idx;
               const showExplanationNow =
                 isSubmitted || (executionMode === "chill_step" && Boolean(checkedQuestionIds[q.id]));
               const chatHistory = aiChats[q.id] || [];
@@ -1811,16 +1834,24 @@ export default function VinaTestArenaModule({
               return (
                 <div
                   key={q.id}
+                  ref={(el) => {
+                    questionCardRefs.current[q.id] = el;
+                  }}
+                  onClick={() => setFocusedQuestionIdx(idx)}
                   className={`rounded-2xl border p-4 space-y-3 transition ${
-                    isFlagged ? "border-amber-400 bg-amber-50/20" : "border-slate-200"
+                    isFlagged
+                      ? "border-amber-400 bg-amber-50/20"
+                      : isFocused
+                        ? "border-blue-500 ring-2 ring-blue-500/20"
+                        : "border-slate-200 dark:border-slate-700"
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-extrabold text-blue-800">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="rounded-lg bg-blue-50 dark:bg-blue-950/60 px-2.5 py-1 font-extrabold text-blue-800 dark:text-blue-200 font-mono">
                         Câu {idx + 1}
                       </span>
-                      <span className="rounded-md bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+                      <span className="font-bold text-slate-600 dark:text-slate-300">
                         {fmt === "true_false"
                           ? "Phần II · Đúng/Sai 4 ý (1.0đ)"
                           : fmt === "short_answer"
@@ -2188,14 +2219,102 @@ export default function VinaTestArenaModule({
                 </div>
               );
             })}
+            </div>
+
+            {/* Sticky Question Navigator Grid (1..N) + Keyboard Shortcuts */}
+            <aside className="lg:col-span-3 lg:sticky lg:top-20 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/80 p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-2">
+                <span className="text-xs font-extrabold uppercase text-slate-800 dark:text-slate-100">
+                  Bảng câu hỏi
+                </span>
+                <span className="text-xs font-bold font-mono tabular-nums text-blue-700 dark:text-blue-400">
+                  {activeQuestions.filter((item) => isQuestionAnswered(item)).length}/
+                  {activeQuestions.length} đã làm
+                </span>
+              </div>
+
+              <div className="grid grid-cols-5 gap-1.5">
+                {activeQuestions.map((item, idx) => {
+                  const answered = isQuestionAnswered(item);
+                  const flagged = Boolean(flaggedQuestionIds[item.id]);
+                  const isFocused = focusedQuestionIdx === idx;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => scrollToQuestion(idx)}
+                      className={`relative min-h-[38px] rounded-lg border text-xs font-extrabold font-mono tabular-nums transition cursor-pointer ${
+                        answered
+                          ? "border-emerald-500 bg-emerald-100 text-emerald-900 dark:bg-emerald-900/60 dark:text-emerald-100"
+                          : "border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-400"
+                      } ${isFocused ? "ring-2 ring-blue-600" : ""}`}
+                    >
+                      {idx + 1}
+                      {flagged && (
+                        <span
+                          title="Đã đánh dấu xem lại"
+                          className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-amber-500 border border-white"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap gap-2 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-emerald-400" /> Đã làm
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-500" /> Xem lại
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-xs border border-blue-600" /> Đang chọn
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2.5 text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
+                <div className="flex items-center gap-1.5 font-extrabold text-slate-800 dark:text-slate-100">
+                  <Keyboard className="h-3.5 w-3.5 text-blue-600" />
+                  <span>Phím tắt làm bài nhanh</span>
+                </div>
+                <div>• Phím 1–4: Chọn nhanh A–D</div>
+                <div>• Mũi tên ← / →: Chuyển câu</div>
+                <div>• Phím M: Đánh dấu xem lại</div>
+              </div>
+
+              {!isSubmitted ? (
+                <button
+                  type="button"
+                  onClick={submitSession}
+                  className="w-full min-h-[44px] rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-blue-800 cursor-pointer"
+                >
+                  Nộp bài &amp; Chấm điểm
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    startSession(
+                      selectedMode === "overview" ? "topic" : selectedMode,
+                      executionMode,
+                      pvpFilterKind,
+                    )
+                  }
+                  className="w-full min-h-[44px] rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700 cursor-pointer"
+                >
+                  Làm đề mới
+                </button>
+              )}
+            </aside>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-700 pt-4">
             {!isSubmitted ? (
               <button
                 type="button"
                 onClick={submitSession}
-                className="rounded-xl bg-blue-600 px-6 py-3 text-sm font-extrabold text-white hover:bg-blue-700 cursor-pointer"
+                className="min-h-[44px] rounded-xl bg-blue-600 px-6 py-3 text-sm font-extrabold text-white hover:bg-blue-700 cursor-pointer"
               >
                 Nộp bài &amp; Chấm điểm nhận Sao
               </button>
@@ -2213,7 +2332,7 @@ export default function VinaTestArenaModule({
                       pvpFilterKind,
                     )
                   }
-                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-blue-700 cursor-pointer"
+                  className="min-h-[44px] rounded-xl bg-blue-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-blue-700 cursor-pointer"
                 >
                   Làm đề mới
                 </button>
@@ -2226,7 +2345,7 @@ export default function VinaTestArenaModule({
       {/* =====================================================================
           5. TRUNG TÂM QUẢN LÝ LUYỆN TẬP, STREAK 3 TRẠNG THÁI & BẢN ĐỒ VI KỸ NĂNG
          ===================================================================== */}
-      {activeNav === "analytics" && (
+      {activeNav === "analytics" && !inExamView && (
         <div className="space-y-5">
           {/* Top Goal & Countdown Banner */}
           <div className="grid gap-4 md:grid-cols-3">
@@ -2556,201 +2675,9 @@ export default function VinaTestArenaModule({
       )}
 
       {/* =====================================================================
-          6. LỚP HỌC TRỰC TUYẾN & HỎI ĐÁP CHẾ ĐỘ ẨN DANH
+          6. LỊCH SỬ THI (Exam History)
          ===================================================================== */}
-      {activeNav === "classrooms" && (
-        <div className="grid gap-5 lg:grid-cols-12">
-          {/* Left: Classroom Search & List */}
-          <div className="lg:col-span-5 space-y-3">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
-              <h3 className="text-sm font-extrabold text-slate-900">Tìm kiếm Lớp học</h3>
-              <input
-                value={classSearch}
-                onChange={(e) => setClassSearch(e.target.value)}
-                placeholder="Tìm kiếm lớp học theo tên lớp hoặc mã lớp..."
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-xs focus:border-blue-600 focus:outline-none"
-              />
-              <div className="space-y-2">
-                {filteredClassrooms.map((cls) => (
-                  <button
-                    key={cls.id}
-                    type="button"
-                    onClick={() => setActiveClassId(cls.id)}
-                    className={`w-full rounded-xl border p-3.5 text-left transition cursor-pointer ${
-                      activeClassroom?.id === cls.id
-                        ? "border-blue-600 bg-blue-50/70"
-                        : "border-slate-200 bg-white hover:border-slate-300"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-extrabold text-sm text-slate-900">{cls.name}</span>
-                      <span className="rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                        Lớp {cls.grade}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-xs text-slate-500">
-                      GV: {cls.teacherName} · {cls.memberCount} thành viên
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      {cls.subjects.map((s) => (
-                        <span
-                          key={s}
-                          className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700"
-                        >
-                          {s}
-                        </span>
-                      ))}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Right: Inside Selected Classroom */}
-          {activeClassroom && (
-            <div className="lg:col-span-7 space-y-4">
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-                  <div>
-                    <h3 className="text-base font-extrabold text-slate-900">
-                      Bài thi trong lớp — {activeClassroom.name}
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Mã lớp: <strong className="font-mono">{activeClassroom.code}</strong> ·{" "}
-                      {activeClassroom.memberCount} thành viên
-                    </p>
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  {activeClassroom.assignedExams.map((ex) => (
-                    <div
-                      key={ex.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-xs"
-                    >
-                      <div>
-                        <div className="font-bold text-slate-900">{ex.title}</div>
-                        <div className="text-slate-500">
-                          {ex.questionCount} câu trắc nghiệm · Thời gian: {ex.durationMinutes} phút
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveNav("tracks");
-                          startSession(
-                            "mock_exam",
-                            "serious_timed",
-                            "all",
-                            ex.subjectId,
-                            ex.title,
-                          );
-                        }}
-                        className="rounded-lg bg-blue-600 px-3 py-1.5 font-bold text-white hover:bg-blue-700 cursor-pointer"
-                      >
-                        Làm bài ngay →
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-                <div className="border-b border-slate-200 pb-2.5">
-                  <h3 className="flex items-center gap-1.5 text-base font-extrabold text-slate-900">
-                    <MessageSquare className="h-4 w-4 text-blue-600" />
-                    <span>Câu hỏi thảo luận trong lớp (Hỗ trợ Chế độ ẩn danh)</span>
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Bật chế độ ẩn danh khi đăng câu hỏi để tự tin hỏi bài mà không lộ tên.
-                  </p>
-                </div>
-
-                <form onSubmit={handlePostClassroomQuestion} className="space-y-2.5">
-                  <textarea
-                    rows={2}
-                    value={newQuestionText}
-                    onChange={(e) => setNewQuestionText(e.target.value)}
-                    placeholder="Nhập câu hỏi hoặc bài tập cần thầy cô và các bạn giải đáp..."
-                    className="w-full rounded-xl border border-slate-300 p-3 text-xs focus:border-blue-600 focus:outline-none"
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={postAnonymously}
-                        onChange={(e) => setPostAnonymously(e.target.checked)}
-                      />
-                      <span>Đăng ở Chế độ ẩn danh</span>
-                    </label>
-                    <button
-                      type="submit"
-                      className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-blue-700 cursor-pointer"
-                    >
-                      Đăng câu hỏi
-                    </button>
-                  </div>
-                </form>
-
-                <div className="space-y-3 pt-2">
-                  {activeClassroom.discussions.map((d) => (
-                    <div
-                      key={d.id}
-                      className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2 text-xs"
-                    >
-                      <div className="flex items-center justify-between text-[11px] text-slate-500">
-                        <span className="font-extrabold text-slate-800 underline">
-                          {d.isAnonymous ? "Chế độ ẩn danh" : d.authorAlias}
-                        </span>
-                        <span>{d.createdAt}</span>
-                      </div>
-                      <div className="text-sm font-medium text-slate-900">
-                        <MathRenderer text={d.content} />
-                      </div>
-
-                      <div className="space-y-1.5 border-t border-slate-200 pt-2">
-                        {d.comments.map((cm) => (
-                          <div
-                            key={cm.id}
-                            className="rounded-lg bg-white p-2 border border-slate-200 text-xs"
-                          >
-                            <span className="font-bold text-blue-700">{cm.authorName}: </span>
-                            <span className="text-slate-700">
-                              <MathRenderer text={cm.content} />
-                            </span>
-                          </div>
-                        ))}
-                        <div className="flex gap-1.5 pt-1">
-                          <input
-                            value={replyTexts[d.id] || ""}
-                            onChange={(e) =>
-                              setReplyTexts((prev) => ({ ...prev, [d.id]: e.target.value }))
-                            }
-                            placeholder="Viết phản hồi / giải đáp..."
-                            className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleAddComment(d.id)}
-                            className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-900 cursor-pointer"
-                          >
-                            Gửi
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* =====================================================================
-          7. LỊCH SỬ THI (Exam History)
-         ===================================================================== */}
-      {activeNav === "history" && (
+      {activeNav === "history" && !inExamView && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
           <h3 className="flex items-center gap-1.5 text-base font-extrabold text-slate-900">
             <Award className="h-4 w-4 text-amber-600" />

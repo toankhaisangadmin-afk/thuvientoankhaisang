@@ -20,6 +20,7 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
+import { MathToolbar } from "../../components/MathToolbar";
 import { MathRenderer } from "../vinatest/MathRenderer";
 import type {
   AcademicSemester,
@@ -32,10 +33,13 @@ import type {
   EnrolledClassRefDoc,
   ExamSubmissionDoc,
   MultipleChoiceQuestion,
+  ParentReportDoc,
+  ParentReportReplyDoc,
   PersonaMode,
   TargetStudentGroup,
 } from "../vinatest/vinatest-types";
 import {
+  acknowledgeParentReportReply,
   createClassAssignment,
   createExamSubmission,
   createParentReport,
@@ -51,6 +55,8 @@ import {
   subscribeClassroomAssignments,
   subscribeClassroomDiscussions,
   subscribeClassroomRoster,
+  subscribeParentReportReplies,
+  subscribeTeacherParentReports,
   updateRosterMemberByTeacher,
   updateSubmissionByStudent,
 } from "../../services/firestoreEcosystem";
@@ -132,17 +138,18 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
   const [shortAnswersMap, setShortAnswersMap] = useState<Record<string, string>>({});
   const [essayExplanation, setEssayExplanation] = useState("");
 
-  // Grading State
+  // Grading State & Batch Queue ("Chấm liên hoàn")
   const [teacherScoreDraft, setTeacherScoreDraft] = useState<Record<string, string>>({});
   const [teacherFeedbackDraft, setTeacherFeedbackDraft] = useState<Record<string, string>>({});
   const [aiGradingId, setAiGradingId] = useState<string | null>(null);
+  const [batchGradingMode, setBatchGradingMode] = useState<boolean>(false);
 
   // Discussion Form
   const [discussionInput, setDiscussionInput] = useState("");
   const [discussionAnonymous, setDiscussionAnonymous] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
 
-  // Parent Report Modal State
+  // Parent Report Modal & Teacher Inbox State
   const [reportTargetMember, setReportTargetMember] = useState<ClassRosterMemberDoc | null>(null);
   const [reportStrengths, setReportStrengths] = useState("");
   const [reportWeaknesses, setReportWeaknesses] = useState("");
@@ -156,6 +163,9 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
     messengerMessage: string;
   } | null>(null);
   const [copiedChannel, setCopiedChannel] = useState<string | null>(null);
+  const [teacherReports, setTeacherReports] = useState<ParentReportDoc[]>([]);
+  const [reportRepliesMap, setReportRepliesMap] = useState<Record<string, ParentReportReplyDoc[]>>({});
+  const [batchReportBusy, setBatchReportBusy] = useState(false);
 
   // Roster inline edit
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
@@ -264,6 +274,32 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
     };
   }, [uid, activeClassId]);
 
+  useEffect(() => {
+    if (!uid || !isClassTeacher) {
+      setTeacherReports([]);
+      return;
+    }
+    const unsub = subscribeTeacherParentReports(uid, setTeacherReports);
+    return () => unsub();
+  }, [uid, isClassTeacher]);
+
+  const activeClassReports = useMemo(
+    () => teacherReports.filter((r) => r.classroomId === activeClassId),
+    [teacherReports, activeClassId],
+  );
+
+  useEffect(() => {
+    if (!uid || !isClassTeacher || activeClassReports.length === 0) return;
+    const unsubs = activeClassReports.slice(0, 12).map((rep) =>
+      subscribeParentReportReplies(rep.id, (replies) => {
+        setReportRepliesMap((prev) => ({ ...prev, [rep.id]: replies }));
+      }),
+    );
+    return () => {
+      for (const u of unsubs) u();
+    };
+  }, [uid, isClassTeacher, activeClassReports]);
+
   const myRosterEntry = useMemo(
     () => roster.find((m) => m.studentId === uid) || null,
     [roster, uid],
@@ -279,6 +315,16 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
     () => submissions.filter((s) => s.classroomId === activeClassId),
     [submissions, activeClassId],
   );
+
+  const pendingGradingQueue = useMemo(() => {
+    return [...classSubmissions]
+      .filter((s) => s.teacherReviewStatus !== "graded")
+      .sort((a, b) => {
+        if (a.teacherReviewStatus === "requested" && b.teacherReviewStatus !== "requested") return -1;
+        if (b.teacherReviewStatus === "requested" && a.teacherReviewStatus !== "requested") return 1;
+        return 0;
+      });
+  }, [classSubmissions]);
 
   if (!uid) {
     return (
@@ -709,6 +755,70 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
       setTimeout(() => setCopiedChannel(null), 2500);
     } catch {
       // ignore clipboard errors
+    }
+  };
+
+  const handleBatchWeeklyReports = async () => {
+    if (!uid || !activeClassSummary || roster.length === 0) return;
+    setBatchReportBusy(true);
+    setBanner(null);
+    try {
+      let createdCount = 0;
+      const summaryLines: string[] = [];
+      for (const member of roster) {
+        const studentSubs = classSubmissions.filter((s) => s.studentId === member.studentId);
+        const avg =
+          studentSubs.length > 0
+            ? Number(
+                (
+                  studentSubs.reduce((acc, s) => acc + s.finalScore10, 0) / studentSubs.length
+                ).toFixed(2),
+              )
+            : 0;
+        const comment = `Em ${member.studentName} (${member.targetGroup}) đã hoàn thành ${studentSubs.length} bài kiểm tra, điểm TB ${avg}/10.`;
+        const repId = await createParentReport({
+          teacherId: uid,
+          teacherName: displayName,
+          classroomId: activeClassSummary.id,
+          classroomName: activeClassSummary.name,
+          studentId: member.studentId,
+          studentName: member.studentName,
+          academicYear: activeClassSummary.academicYear,
+          semester: activeClassSummary.semester,
+          avgScore10: avg,
+          completedCount: studentSubs.length,
+          strengths:
+            avg >= 8
+              ? "Nắm chắc kiến thức trọng tâm trong tuần."
+              : "Có tinh thần tham gia làm bài đầy đủ.",
+          weaknesses:
+            avg >= 8
+              ? "Luyện thêm các câu vận dụng cao để giữ phong độ."
+              : "Cần ôn lại công thức cơ bản và đọc kỹ mệnh đề Đúng/Sai.",
+          teacherComment: comment,
+          sentChannels: ["web_link"],
+        });
+        createdCount += 1;
+        summaryLines.push(
+          `${member.studentName}: ${avg}/10 (${studentSubs.length} bài) -> ${window.location.origin}/?report=${repId}`,
+        );
+      }
+      try {
+        await navigator.clipboard.writeText(summaryLines.join("\n"));
+      } catch {
+        // clipboard optional
+      }
+      setBanner({
+        type: "ok",
+        text: `Đã tạo hàng loạt ${createdCount} Phiếu Báo Cáo Phụ Huynh cho lớp ${activeClassSummary.name} và chép danh sách link gửi Zalo vào bộ nhớ tạm!`,
+      });
+    } catch (err) {
+      setBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không thể tạo báo cáo hàng loạt.",
+      });
+    } finally {
+      setBatchReportBusy(false);
     }
   };
 
@@ -1352,12 +1462,45 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
               {/* SUBTAB 2: HYBRID SUBMISSIONS & GRADING */}
               {subTab === "submissions" && (
                 <div className="space-y-3">
+                  {isClassTeacher && pendingGradingQueue.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/40 px-4 py-2.5 text-xs">
+                      <div className="font-bold text-amber-900 dark:text-amber-200">
+                        Hàng đợi cần chấm: <span className="font-mono font-extrabold">{pendingGradingQueue.length}</span> bài (ưu tiên bài học sinh gửi yêu cầu)
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBatchGradingMode((v) => !v)}
+                        className={`rounded-lg px-3 py-1.5 font-extrabold transition cursor-pointer ${
+                          batchGradingMode
+                            ? "bg-slate-900 text-white"
+                            : "bg-amber-600 text-white hover:bg-amber-700"
+                        }`}
+                      >
+                        {batchGradingMode ? "Xem toàn bộ danh sách" : "Bật Chấm liên hoàn →"}
+                      </button>
+                    </div>
+                  )}
+
                   {classSubmissions.length === 0 ? (
                     <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
                       Chưa có bài nộp nào trong lớp học này.
                     </div>
+                  ) : batchGradingMode && isClassTeacher && pendingGradingQueue.length === 0 ? (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 text-center text-xs font-bold text-emerald-800 space-y-2">
+                      <div>Thầy/Cô đã chấm xong toàn bộ bài nộp trong hàng đợi!</div>
+                      <button
+                        type="button"
+                        onClick={() => setBatchGradingMode(false)}
+                        className="rounded-lg bg-emerald-700 px-3 py-1.5 text-white cursor-pointer"
+                      >
+                        Quay lại danh sách đầy đủ
+                      </button>
+                    </div>
                   ) : (
-                    classSubmissions.map((sub) => (
+                    (batchGradingMode && isClassTeacher
+                      ? [pendingGradingQueue[0]]
+                      : classSubmissions
+                    ).map((sub) => (
                       <div
                         key={sub.id}
                         className="rounded-xl border border-slate-200 p-4 text-xs space-y-3"
@@ -1509,6 +1652,62 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
               {/* SUBTAB 3: ROSTER & PARENT CONTACTS + REPORT DISPATCH */}
               {subTab === "roster" && (
                 <div className="space-y-3">
+                  {isClassTeacher && roster.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-slate-800/70 px-4 py-2.5 text-xs">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200">
+                        Phát hành phiếu báo cáo tuần cho toàn bộ <strong className="font-mono">{roster.length}</strong> học sinh lớp {activeClassSummary.name}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={batchReportBusy}
+                        onClick={handleBatchWeeklyReports}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 font-extrabold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Share2 className="h-3.5 w-3.5" />
+                        <span>{batchReportBusy ? "Đang tạo hàng loạt..." : "Tạo nhanh Báo cáo Cả lớp"}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {isClassTeacher &&
+                    activeClassReports.some((r) => (reportRepliesMap[r.id] || []).length > 0) && (
+                      <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/30 p-3.5 space-y-2 text-xs">
+                        <div className="font-extrabold text-emerald-900 dark:text-emerald-300">
+                          Phản hồi mới từ Phụ huynh
+                        </div>
+                        {activeClassReports.map((rep) =>
+                          (reportRepliesMap[rep.id] || []).map((reply) => (
+                            <div
+                              key={reply.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2.5"
+                            >
+                              <div>
+                                <div className="font-bold text-slate-900 dark:text-slate-100">
+                                  {reply.parentName} (HS: {rep.studentName})
+                                </div>
+                                <div className="text-slate-700 dark:text-slate-300 mt-0.5">
+                                  {reply.message}
+                                </div>
+                              </div>
+                              {reply.acknowledgedByTeacher ? (
+                                <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                  ✓ Đã tiếp nhận
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => acknowledgeParentReportReply(rep.id, reply.id)}
+                                  className="rounded-lg bg-emerald-600 px-2.5 py-1 font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                                >
+                                  Đánh dấu đã đọc
+                                </button>
+                              )}
+                            </div>
+                          )),
+                        )}
+                      </div>
+                    )}
+
                   {roster.length === 0 ? (
                     <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
                       Chưa có học sinh nào tham gia lớp. Hãy chia sẻ mã lớp{" "}
@@ -1644,11 +1843,16 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
               {subTab === "discussions" && (
                 <div className="space-y-4">
                   <form onSubmit={handlePostDiscussion} className="space-y-2 text-xs">
+                    <MathToolbar
+                      compact
+                      value={discussionInput}
+                      onInsert={(nextVal) => setDiscussionInput(nextVal)}
+                    />
                     <textarea
                       rows={2}
                       value={discussionInput}
                       onChange={(e) => setDiscussionInput(e.target.value)}
-                      placeholder="Đặt câu hỏi thảo luận bài học hoặc thông báo cho cả lớp..."
+                      placeholder="Đặt câu hỏi thảo luận bài học hoặc thông báo cho cả lớp (hỗ trợ LaTeX $...$)..."
                       className="w-full rounded-xl border border-slate-300 p-3"
                     />
                     <div className="flex flex-wrap items-center justify-between gap-2">

@@ -16,6 +16,9 @@
         "freezeTokens": { "type": "number" },
         "todayStreakStatus": { "type": "string", "enum": ["STREAK", "FREEZE", "NOT_STREAK"] },
         "strongTopics": { "type": "array", "description": "Up to 10 mastered topic tags for peer-help matching." },
+        "themePreference": { "type": "string", "enum": ["daylight", "paper", "dark"] },
+        "dailyMicroGoalCount": { "type": "number" },
+        "helpedCount": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -228,6 +231,8 @@
         "questionIds": { "type": "array" },
         "note": { "type": "string", "maxLength": 2000 },
         "mastered": { "type": "boolean" },
+        "reviewStage": { "type": "number" },
+        "nextReviewAt": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -293,6 +298,20 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "teacherId", "teacherName", "classroomId", "classroomName", "studentId", "studentName", "avgScore10", "completedCount", "teacherComment", "sentChannels", "createdAt"]
+    },
+    "ParentReportReply": {
+      "title": "ParentReportReply",
+      "description": "1-tap confirmation or feedback note sent by a parent from a shared report link back to the teacher.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "acknowledgedByTeacher": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reportId", "parentName", "message", "acknowledgedByTeacher", "createdAt"]
     }
   },
   "firestore": {
@@ -355,6 +374,10 @@
     "/parentReports/{reportId}": {
       "schema": { "$ref": "#/entities/ParentReport" },
       "description": "Teacher-generated student reports shareable by exact report ID."
+    },
+    "/parentReports/{reportId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/ParentReportReply" },
+      "description": "Parent confirmations and notes linked to a specific report."
     }
   }
 }

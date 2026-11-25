@@ -4,6 +4,7 @@ import {
   BookCheck,
   CheckCircle2,
   ClipboardCheck,
+  Eye,
   FileDown,
   FileText,
   Layers,
@@ -14,7 +15,9 @@ import {
   Send,
   Sparkles,
   Wand2,
+  X,
 } from "lucide-react";
+import { MathToolbar } from "../../components/MathToolbar";
 import { MathRenderer } from "../vinatest/MathRenderer";
 import {
   downloadExamAsWordFile,
@@ -221,6 +224,7 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
   const [assignGradingMode, setAssignGradingMode] =
     useState<AssignmentGradingMode>("hybrid_ai_teacher");
   const [isAssigning, setIsAssigning] = useState(false);
+  const [showExamPreview, setShowExamPreview] = useState(false);
 
   const combinedWarehouse = useMemo(() => {
     const bankMap = new Map<string, CanonicalQuestionDoc>();
@@ -953,25 +957,31 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
               </div>
             </div>
 
-            {/* Question Stem + Live KaTeX */}
-            <div className="grid gap-3 md:grid-cols-2">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                  Đề bài (hỗ trợ LaTeX $...$)
-                </label>
-                <textarea
-                  rows={4}
-                  value={draft.content}
-                  onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-                  className="w-full rounded-xl border border-slate-300 p-3 text-xs font-mono focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <div className="text-[11px] font-bold text-slate-500 mb-1">
-                  Xem trước hiển thị KaTeX
+            {/* Question Stem + MathToolbar + Live KaTeX */}
+            <div className="space-y-2">
+              <MathToolbar
+                value={draft.content}
+                onInsert={(nextVal) => setDraft({ ...draft, content: nextVal })}
+              />
+              <div className="grid gap-3 md:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Đề bài (hỗ trợ LaTeX $...$)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={draft.content}
+                    onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 p-3 text-xs font-mono focus:border-blue-600 focus:outline-none"
+                  />
                 </div>
-                <div className="text-xs text-slate-900 leading-relaxed">
-                  <MathRenderer text={draft.content} />
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="text-[11px] font-bold text-slate-500 mb-1">
+                    Xem trước hiển thị KaTeX
+                  </div>
+                  <div className="text-xs text-slate-900 leading-relaxed">
+                    <MathRenderer text={draft.content} />
+                  </div>
                 </div>
               </div>
             </div>
@@ -1126,10 +1136,26 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
                   />
                 </div>
               </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-bold text-slate-600">
                   3. Các bước giải chi tiết
                 </label>
+                <MathToolbar
+                  compact
+                  value={draft.structuredExplanation?.stepByStep || ""}
+                  onInsert={(nextVal) =>
+                    setDraft({
+                      ...draft,
+                      explanation: nextVal,
+                      structuredExplanation: {
+                        givenInfo: draft.structuredExplanation?.givenInfo || "",
+                        conceptHint: draft.structuredExplanation?.conceptHint || "",
+                        stepByStep: nextVal,
+                        commonTrap: draft.structuredExplanation?.commonTrap || "",
+                      },
+                    })
+                  }
+                />
                 <textarea
                   rows={3}
                   value={draft.structuredExplanation?.stepByStep || ""}
@@ -1184,6 +1210,15 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
                 </span>
               </h3>
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={curatedQuestionsList.length === 0}
+                  onClick={() => setShowExamPreview(true)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  <span>Xem trước đề</span>
+                </button>
                 <button
                   type="button"
                   disabled={curatedQuestionsList.length === 0}
@@ -1328,6 +1363,126 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
           </form>
         </section>
       </div>
+
+      {/* Full 3-Part Exam Preview Modal */}
+      {showExamPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xem trước đề thi 3 phần"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">{examTitle}</h3>
+                <p className="text-xs text-slate-500">
+                  Tổng {curatedQuestionsList.length} câu · Thời lượng {assignDuration} phút · Chuẩn
+                  cấu trúc 3 phần BGD 2025–2026
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowExamPreview(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                aria-label="Đóng xem trước"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+              {(["mcq", "true_false", "short_answer"] as ExamQuestionFormat[]).map((fmt) => {
+                const group = curatedQuestionsList.filter((q) => (q.format || "mcq") === fmt);
+                if (group.length === 0) return null;
+                return (
+                  <div key={fmt} className="space-y-3">
+                    <div className="border-b border-slate-200 pb-1 text-xs font-extrabold uppercase tracking-wider text-blue-700">
+                      {FORMAT_LABELS[fmt]} ({group.length} câu)
+                    </div>
+                    {group.map((q, idx) => (
+                      <div
+                        key={q.id}
+                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2"
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+                          <span className="text-slate-900">Câu {idx + 1}</span>
+                          <span>{DIFFICULTY_LABELS[q.difficulty] || q.difficulty}</span>
+                        </div>
+                        <div className="text-sm text-slate-900 leading-relaxed">
+                          <MathRenderer text={q.content} />
+                        </div>
+                        {fmt === "mcq" && q.options && (
+                          <div className="grid gap-1.5 sm:grid-cols-2 pt-1">
+                            {q.options.map((opt) => (
+                              <div
+                                key={opt.id}
+                                className={`rounded-lg border px-2.5 py-1.5 ${
+                                  q.correctOptionId === opt.id
+                                    ? "border-emerald-300 bg-emerald-50 font-bold text-emerald-900"
+                                    : "border-slate-200 bg-white"
+                                }`}
+                              >
+                                <span className="font-mono font-bold mr-1">{opt.id}.</span>
+                                <MathRenderer text={opt.text} />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {fmt === "true_false" && q.statements && (
+                          <div className="space-y-1 pt-1">
+                            {q.statements.map((st) => (
+                              <div
+                                key={st.id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                              >
+                                <div>
+                                  <strong className="font-mono">{st.id}) </strong>
+                                  <MathRenderer text={st.text} />
+                                </div>
+                                <span
+                                  className={`shrink-0 font-bold ${
+                                    st.isTrue ? "text-emerald-700" : "text-rose-700"
+                                  }`}
+                                >
+                                  {st.isTrue ? "Đúng" : "Sai"}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {fmt === "short_answer" && (
+                          <div className="font-mono font-bold text-emerald-700">
+                            Đáp số: {q.shortAnswerValue || "—"}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => downloadExamAsWordFile(examTitle, curatedQuestionsList, true)}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-800 cursor-pointer"
+              >
+                <FileDown className="h-3.5 w-3.5" />
+                <span>Tải Word (.doc)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowExamPreview(false)}
+                className="rounded-xl bg-blue-700 px-4 py-1.5 text-xs font-extrabold text-white cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

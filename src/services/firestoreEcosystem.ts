@@ -26,6 +26,7 @@ import type {
   EnrolledClassRefDoc,
   ExamSubmissionDoc,
   ParentReportDoc,
+  ParentReportReplyDoc,
   PeerHelpMessageDoc,
   PeerHelpTicketDoc,
   PersonaMode,
@@ -117,6 +118,9 @@ export async function updateUserProfileFields(
       | "freezeTokens"
       | "todayStreakStatus"
       | "strongTopics"
+      | "themePreference"
+      | "dailyMicroGoalCount"
+      | "helpedCount"
     >
   >,
 ): Promise<void> {
@@ -133,6 +137,13 @@ export async function updateUserProfileFields(
     if (fields.todayStreakStatus !== undefined) payload.todayStreakStatus = fields.todayStreakStatus;
     if (fields.strongTopics !== undefined) {
       payload.strongTopics = fields.strongTopics.slice(0, 10).map((t) => clampStr(t, 120));
+    }
+    if (fields.themePreference !== undefined) payload.themePreference = fields.themePreference;
+    if (fields.dailyMicroGoalCount !== undefined) {
+      payload.dailyMicroGoalCount = Math.min(50, Math.max(1, Math.round(fields.dailyMicroGoalCount)));
+    }
+    if (fields.helpedCount !== undefined) {
+      payload.helpedCount = Math.min(100000, Math.max(0, Math.round(fields.helpedCount)));
     }
     await updateDoc(doc(db, "users", uid), payload);
   } catch (err) {
@@ -760,12 +771,39 @@ export async function savePersonalVaultItem(
       ...(item.questionIds ? { questionIds: item.questionIds.slice(0, 50) } : {}),
       note: clampStr(item.note, 2000),
       mastered: Boolean(item.mastered),
+      reviewStage: Math.min(4, Math.max(0, item.reviewStage ?? 0)),
+      nextReviewAt: item.nextReviewAt ?? Date.now() + 86_400_000,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
     return id;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+const SPACED_INTERVAL_DAYS = [1, 3, 7, 14, 30];
+
+export async function recordVaultReviewProgress(
+  uid: string,
+  itemId: string,
+  currentStage: number,
+  remembered: boolean,
+): Promise<{ nextStage: number; nextReviewAt: number }> {
+  const path = `users/${uid}/personalVault/${itemId}`;
+  const nextStage = remembered ? Math.min(4, Math.max(0, currentStage + 1)) : 0;
+  const days = SPACED_INTERVAL_DAYS[nextStage] ?? 1;
+  const nextReviewAt = Date.now() + days * 86_400_000;
+  try {
+    await updateDoc(doc(db, path), {
+      reviewStage: nextStage,
+      nextReviewAt,
+      mastered: nextStage >= 4,
+      updatedAt: serverTimestamp(),
+    });
+    return { nextStage, nextReviewAt };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
@@ -778,6 +816,8 @@ export async function toggleVaultMastered(
   try {
     await updateDoc(doc(db, path), {
       mastered,
+      reviewStage: mastered ? 4 : 0,
+      nextReviewAt: Date.now() + (mastered ? 30 : 1) * 86_400_000,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -960,3 +1000,72 @@ export async function markReportChannelSent(
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
+
+export function subscribeTeacherParentReports(
+  teacherId: string,
+  onUpdate: (reports: ParentReportDoc[]) => void,
+): Unsubscribe {
+  const q = query(
+    collection(db, "parentReports"),
+    where("teacherId", "==", teacherId),
+    limit(60),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as ParentReportDoc));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, "parentReports"),
+  );
+}
+
+export async function submitParentReportReply(params: {
+  reportId: string;
+  parentName: string;
+  message: string;
+}): Promise<string> {
+  const replyId = generateShortId("prep");
+  const path = `parentReports/${params.reportId}/replies/${replyId}`;
+  try {
+    await setDoc(doc(db, "parentReports", params.reportId, "replies", replyId), {
+      id: replyId,
+      reportId: params.reportId,
+      parentName: clampStr(params.parentName, 80) || "Phụ huynh học sinh",
+      message: clampStr(params.message, 1500),
+      acknowledgedByTeacher: false,
+      createdAt: serverTimestamp(),
+    });
+    return replyId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeParentReportReplies(
+  reportId: string,
+  onUpdate: (replies: ParentReportReplyDoc[]) => void,
+): Unsubscribe {
+  const q = query(collection(db, "parentReports", reportId, "replies"), limit(20));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => d.data() as ParentReportReplyDoc));
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, `parentReports/${reportId}/replies`),
+  );
+}
+
+export async function acknowledgeParentReportReply(
+  reportId: string,
+  replyId: string,
+): Promise<void> {
+  const path = `parentReports/${reportId}/replies/${replyId}`;
+  try {
+    await updateDoc(doc(db, "parentReports", reportId, "replies", replyId), {
+      acknowledgedByTeacher: true,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+

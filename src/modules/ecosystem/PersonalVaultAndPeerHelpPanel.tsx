@@ -3,17 +3,20 @@ import {
   Award,
   BookmarkCheck,
   CheckCircle2,
+  Clock,
   HandHelping,
   HeartHandshake,
   LogIn,
   MessageSquare,
   Play,
   Plus,
+  RotateCcw,
   Send,
   Sparkles,
   Star,
   Trash2,
 } from "lucide-react";
+import { MathToolbar } from "../../components/MathToolbar";
 import { MathRenderer } from "../vinatest/MathRenderer";
 import { isValidQuestionContent } from "../vinatest/vinatest-importer";
 import type {
@@ -29,6 +32,7 @@ import {
   claimHelpTicket,
   createHelpTicket,
   deleteVaultItem,
+  recordVaultReviewProgress,
   resolveHelpTicket,
   savePersonalVaultItem,
   sendHelpMessage,
@@ -407,6 +411,10 @@ export const PersonalVaultAndPeerHelpPanel: React.FC<PersonalVaultAndPeerHelpPan
                   .map((id) => questionById.get(id))
                   .filter((x): x is MultipleChoiceQuestion => Boolean(x));
                 const practiceList = deckQs.length > 0 ? deckQs : singleQ ? [singleQ] : [];
+                const stage = item.reviewStage ?? (item.mastered ? 4 : 0);
+                const nextDue = item.nextReviewAt ?? 0;
+                const isDueNow = !item.mastered && (nextDue === 0 || nextDue <= Date.now());
+                const daysUntil = nextDue > Date.now() ? Math.ceil((nextDue - Date.now()) / 86_400_000) : 0;
 
                 return (
                   <div
@@ -414,26 +422,36 @@ export const PersonalVaultAndPeerHelpPanel: React.FC<PersonalVaultAndPeerHelpPan
                     className={`rounded-2xl border p-4 text-xs space-y-2.5 ${
                       item.mastered
                         ? "border-emerald-200 bg-emerald-50/30"
-                        : "border-slate-200 bg-white"
+                        : isDueNow
+                          ? "border-amber-300 bg-amber-50/30"
+                          : "border-slate-200 bg-white"
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`rounded px-2 py-0.5 text-[10px] font-extrabold ${
-                            item.itemType === "custom_deck"
-                              ? "bg-indigo-100 text-indigo-800"
-                              : "bg-blue-100 text-blue-800"
-                          }`}
-                        >
-                          {item.itemType === "custom_deck"
-                            ? `Bộ đề riêng (${practiceList.length} câu)`
-                            : "Câu hỏi đã lưu"}
-                        </span>
+                      <div className="space-y-0.5">
+                        <div className="text-[11px] font-semibold text-slate-500">
+                          <span className={item.itemType === "custom_deck" ? "text-indigo-700" : "text-blue-700"}>
+                            {item.itemType === "custom_deck"
+                              ? `Bộ đề riêng (${practiceList.length} câu)`
+                              : "Câu hỏi đã lưu"}
+                          </span>
+                          {" · "}
+                          <span className="font-mono">Cấp độ ghi nhớ {stage}/4</span>
+                          {" · "}
+                          {item.mastered ? (
+                            <span className="text-emerald-700 font-bold">Đã thuộc vững</span>
+                          ) : isDueNow ? (
+                            <span className="text-amber-700 font-bold">Đến hạn ôn hôm nay</span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3 w-3" /> Ôn lại sau {daysUntil} ngày
+                            </span>
+                          )}
+                        </div>
                         <h3 className="text-sm font-extrabold text-slate-900">{item.title}</h3>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {practiceList.length > 0 && onPracticeQuestions && (
                           <button
                             type="button"
@@ -446,15 +464,32 @@ export const PersonalVaultAndPeerHelpPanel: React.FC<PersonalVaultAndPeerHelpPan
                         )}
                         <button
                           type="button"
-                          onClick={() => toggleVaultMastered(uid, item.id, !item.mastered)}
-                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-bold cursor-pointer ${
-                            item.mastered
-                              ? "bg-emerald-600 text-white"
-                              : "border border-slate-300 text-slate-700 hover:bg-slate-50"
-                          }`}
+                          onClick={() => recordVaultReviewProgress(uid, item.id, stage, true)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                          title="Đẩy lịch ôn tập lên chu kỳ dài hơn (1 → 3 → 7 → 14 ngày)"
                         >
                           <CheckCircle2 className="h-3 w-3" />
-                          <span>{item.mastered ? "Đã thành thạo" : "Đánh dấu thuộc"}</span>
+                          <span>Nhớ vững (+chu kỳ)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => recordVaultReviewProgress(uid, item.id, stage, false)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          title="Đưa về ôn lại ngày mai"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>Ôn lại</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleVaultMastered(uid, item.id, !item.mastered)}
+                          className={`rounded-lg px-2 py-1.5 font-bold cursor-pointer ${
+                            item.mastered
+                              ? "bg-emerald-600 text-white"
+                              : "border border-slate-300 text-slate-600"
+                          }`}
+                        >
+                          {item.mastered ? "Xong" : "Thuộc"}
                         </button>
                         <button
                           type="button"
@@ -487,45 +522,51 @@ export const PersonalVaultAndPeerHelpPanel: React.FC<PersonalVaultAndPeerHelpPan
       ) : (
         /* PILLAR 5B: PEER / VOLUNTEER / TEACHER HELP MARKETPLACE */
         <div className="space-y-5">
-          {/* Top Smart Helper Matching Bar */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-                <span>Gợi ý Người hỗ trợ tích cực (Bạn giỏi · Tình nguyện viên · Giáo viên)</span>
-              </h2>
-            </div>
-            <div className="grid gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-              {rankedHelpers.map((h) => (
-                <div
-                  key={h.uid}
-                  className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs space-y-1"
-                >
-                  <div className="font-extrabold text-slate-900 truncate">{h.displayName}</div>
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span
-                      className={`rounded px-1.5 py-0.5 font-bold ${
-                        h.personaMode === "teacher"
-                          ? "bg-indigo-100 text-indigo-800"
-                          : h.personaMode === "volunteer"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-blue-100 text-blue-800"
-                      }`}
-                    >
-                      {h.personaMode === "teacher"
-                        ? "Giáo viên"
-                        : h.personaMode === "volunteer"
-                          ? "Tình nguyện viên"
-                          : "Bạn học giỏi"}
-                    </span>
-                    <span className="font-mono font-bold text-amber-700">
-                      {h.mentorXp || 0} M-XP
-                    </span>
+          {/* Mentor Impact Bar (especially motivating for Volunteers & Teachers) */}
+          {(() => {
+            const myHelpedTickets = helpTickets.filter((t) => t.assignedHelperId === uid);
+            const myResolvedCount = myHelpedTickets.filter((t) => t.status === "resolved").length;
+            const openQueueCount = helpTickets.filter((t) => t.status === "open").length;
+            const myProfile = communityHelpers.find((u) => u.uid === uid);
+            return (
+              <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                    <span>Gợi ý Người hỗ trợ tích cực &amp; Tác động Mentor</span>
+                  </h2>
+                  <div className="text-xs font-semibold text-slate-600">
+                    Đang chờ hỗ trợ: <strong className="font-mono text-amber-700">{openQueueCount}</strong> · Bạn đã nhận:{" "}
+                    <strong className="font-mono text-blue-700">{myHelpedTickets.length}</strong> · Giải xong:{" "}
+                    <strong className="font-mono text-emerald-700">{myResolvedCount}</strong> ·{" "}
+                    <strong className="font-mono text-indigo-700">{myProfile?.mentorXp || 0} M-XP</strong>
                   </div>
                 </div>
-              ))}
-            </div>
-          </section>
+                <div className="grid gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                  {rankedHelpers.map((h) => (
+                    <div
+                      key={h.uid}
+                      className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs space-y-1"
+                    >
+                      <div className="font-extrabold text-slate-900 truncate">{h.displayName}</div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-500">
+                        <span className="font-semibold">
+                          {h.personaMode === "teacher"
+                            ? "Giáo viên"
+                            : h.personaMode === "volunteer"
+                              ? "Tình nguyện viên"
+                              : "Bạn học giỏi"}
+                        </span>
+                        <span className="font-mono font-bold text-amber-700 tabular-nums">
+                          {h.mentorXp || 0} M-XP
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            );
+          })()}
 
           <div className="grid gap-5 lg:grid-cols-12 items-start">
             {/* Left 5 cols: Create Help Ticket + Queue */}
@@ -774,20 +815,65 @@ export const PersonalVaultAndPeerHelpPanel: React.FC<PersonalVaultAndPeerHelpPan
                   </div>
 
                   {activeTicket.status !== "resolved" && (
-                    <form onSubmit={handleSendChat} className="flex gap-2 text-xs">
-                      <input
+                    <form onSubmit={handleSendChat} className="space-y-2 text-xs">
+                      <MathToolbar
+                        compact
                         value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
-                        placeholder="Nhập hướng dẫn giải hoặc câu hỏi tiếp theo (hỗ trợ LaTeX $...$)..."
-                        className="flex-1 rounded-xl border border-slate-300 px-3 py-2.5"
+                        onInsert={(nextVal) => setChatInput(nextVal)}
                       />
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 font-extrabold text-white hover:bg-blue-800 cursor-pointer"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        <span>Gửi</span>
-                      </button>
+                      {activeTicket.requesterId !== uid && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="font-semibold text-slate-500">Mẫu gợi ý Socratic:</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setChatInput(
+                                "Bước 1 — Nhận diện dạng toán: Em xác định điều kiện xác định của bài này trước nhé. ",
+                              )
+                            }
+                            className="rounded-md border border-slate-200 px-2 py-0.5 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            1. Điều kiện / Nhận diện
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setChatInput(
+                                "Bước 2 — Công thức gợi ý: Em thử áp dụng công thức sau rồi tính tiếp ra kết quả xem sao: ",
+                              )
+                            }
+                            className="rounded-md border border-slate-200 px-2 py-0.5 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            2. Gợi ý công thức
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setChatInput(
+                                "Bước 3 — Kiểm tra bẫy: Em đối chiếu lại nghiệm với điều kiện ban đầu để tránh chọn nhầm đáp án nhé!",
+                              )
+                            }
+                            className="rounded-md border border-slate-200 px-2 py-0.5 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            3. Chốt bẫy thường gặp
+                          </button>
+                        </div>
+                      )}
+                      <div className="flex gap-2">
+                        <input
+                          value={chatInput}
+                          onChange={(e) => setChatInput(e.target.value)}
+                          placeholder="Nhập hướng dẫn giải hoặc câu hỏi tiếp theo (hỗ trợ LaTeX $...$)..."
+                          className="flex-1 rounded-xl border border-slate-300 px-3 py-2.5"
+                        />
+                        <button
+                          type="submit"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 font-extrabold text-white hover:bg-blue-800 cursor-pointer"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          <span>Gửi</span>
+                        </button>
+                      </div>
                     </form>
                   )}
                 </>
