@@ -34,6 +34,8 @@ import {
 } from "lucide-react";
 import { ExamCatalogBrowser } from "./ExamCatalogBrowser";
 import { MathRenderer, QuestionImage } from "./MathRenderer";
+import { ScientificCalculator } from "./ScientificCalculator";
+import { MultimediaWhiteboard } from "./MultimediaWhiteboard";
 import {
   analyzeMicroSkillWarehouse,
   buildCustomMatrixExam,
@@ -223,12 +225,9 @@ export default function VinaTestArenaModule({
   const [aiLoadingIds, setAiLoadingIds] = useState<Record<string, boolean>>({});
   const [aiFollowUpInputs, setAiFollowUpInputs] = useState<Record<string, string>>({});
 
-  // In-Exam CBT Tools (Máy tính khoa học ảo + Bảng Nháp)
+  // In-Exam CBT Tools (Máy tính khoa học ảo + Bảng đa phương tiện vẽ hình)
   const [showCalculator, setShowCalculator] = useState<boolean>(false);
-  const [calcExpr, setCalcExpr] = useState<string>("");
-  const [calcResult, setCalcResult] = useState<string>("0");
-  const [showScratchpad, setShowScratchpad] = useState<boolean>(false);
-  const [scratchpadText, setScratchpadText] = useState<string>("");
+  const [showWhiteboard, setShowWhiteboard] = useState<boolean>(false);
 
   // Matrix Builder, Export Options & Import state
   const [rawPasteText, setRawPasteText] = useState<string>("");
@@ -421,28 +420,7 @@ export default function VinaTestArenaModule({
     [library.questions, currentSubject.id],
   );
 
-  // Evaluate Scientific Calculator expression safely
-  function evaluateCalculator() {
-    try {
-      const sanitized = calcExpr
-        .replace(/π/g, String(Math.PI))
-        .replace(/sqrt\(/g, "Math.sqrt(")
-        .replace(/sin\(/g, "Math.sin(")
-        .replace(/cos\(/g, "Math.cos(")
-        .replace(/log\(/g, "Math.log10(")
-        .replace(/ln\(/g, "Math.log(")
-        .replace(/\^/g, "**");
-      if (!/^[0-9+\-*/().\sMathsqrtincologPI*]+$/.test(sanitized)) {
-        setCalcResult("Lỗi cú pháp");
-        return;
-      }
-      // eslint-disable-next-line no-new-func
-      const val = Function(`"use strict"; return (${sanitized})`)();
-      setCalcResult(Number.isFinite(val) ? String(Number(val.toFixed(6))) : "Lỗi");
-    } catch {
-      setCalcResult("Lỗi");
-    }
-  }
+
 
   function activateStreakFreeze() {
     if (streak.todayStatus === "STREAK") {
@@ -1770,19 +1748,19 @@ export default function VinaTestArenaModule({
                 }`}
               >
                 <Calculator className="h-3.5 w-3.5" />
-                <span>Casio fx-580</span>
+                <span>Máy tính Khoa học</span>
               </button>
               <button
                 type="button"
-                onClick={() => setShowScratchpad((v) => !v)}
+                onClick={() => setShowWhiteboard((v) => !v)}
                 className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                  showScratchpad
-                    ? "border-amber-600 bg-amber-50 text-amber-900"
-                    : "border-slate-200 bg-slate-50 text-slate-700 hover:border-amber-400"
+                  showWhiteboard
+                    ? "border-indigo-600 bg-indigo-50 text-indigo-900"
+                    : "border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-400"
                 }`}
               >
                 <NotebookPen className="h-3.5 w-3.5" />
-                <span>Bảng Nháp</span>
+                <span>Bảng Vẽ &amp; Nháp</span>
               </button>
               <button
                 type="button"
@@ -1797,86 +1775,14 @@ export default function VinaTestArenaModule({
             </div>
           </div>
 
-          {/* Floating / Inline Scientific Calculator & Scratchpad Drawer */}
-          {(showCalculator || showScratchpad) && (
-            <div className="grid gap-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 md:grid-cols-2">
-              {showCalculator && (
-                <div className="rounded-xl border border-slate-800 bg-slate-900 p-3.5 text-white space-y-2.5">
-                  <div className="flex items-center justify-between text-xs text-slate-400">
-                    <span className="font-mono font-bold text-emerald-400">
-                      CASIO fx-580VN X · SIMULATOR
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCalcExpr("");
-                        setCalcResult("0");
-                      }}
-                      className="rounded bg-red-600/80 px-2 py-0.5 text-[10px] font-bold text-white cursor-pointer"
-                    >
-                      AC
-                    </button>
-                  </div>
-                  <div className="rounded-lg bg-emerald-950/90 border border-emerald-700/50 p-2.5 font-mono">
-                    <input
-                      value={calcExpr}
-                      onChange={(e) => setCalcExpr(e.target.value)}
-                      placeholder="Nhập biểu thức: VD (2^3 + sqrt(16)) / 2"
-                      className="w-full bg-transparent text-xs text-emerald-200 focus:outline-none"
-                    />
-                    <div className="mt-1 text-right text-lg font-extrabold text-emerald-400">
-                      = {calcResult}
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-5 gap-1.5 text-xs font-mono font-bold">
-                    {[
-                      "7", "8", "9", "+", "sqrt(",
-                      "4", "5", "6", "-", "^",
-                      "1", "2", "3", "*", "sin(",
-                      "0", ".", "(", ")", "/",
-                    ].map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => setCalcExpr((prev) => prev + k)}
-                        className="rounded bg-slate-800 py-1.5 hover:bg-slate-700 cursor-pointer"
-                      >
-                        {k}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={evaluateCalculator}
-                    className="w-full rounded-lg bg-emerald-600 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-500 cursor-pointer"
-                  >
-                    = TÍNH KẾT QUẢ (SOLVE)
-                  </button>
-                </div>
-              )}
+          {/* Floating Configurable Scientific Calculator Modal */}
+          {showCalculator && (
+            <ScientificCalculator onClose={() => setShowCalculator(false)} />
+          )}
 
-              {showScratchpad && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-2">
-                  <div className="flex items-center justify-between text-xs font-bold text-amber-950">
-                    <span>Bảng Nháp trên màn hình (Ghi dữ kiện, biến đổi nhanh)</span>
-                    <button
-                      type="button"
-                      onClick={() => setScratchpadText("")}
-                      className="text-[11px] text-red-600 hover:underline cursor-pointer"
-                    >
-                      Xóa nháp
-                    </button>
-                  </div>
-                  <textarea
-                    rows={6}
-                    value={scratchpadText}
-                    onChange={(e) => setScratchpadText(e.target.value)}
-                    placeholder="Ghi nháp các bước tính, bảng xét dấu y', hoặc dữ kiện đề bài tại đây..."
-                    className="w-full rounded-lg border border-amber-200 bg-white p-2.5 font-mono text-xs text-slate-800 focus:outline-none"
-                  />
-                </div>
-              )}
-            </div>
+          {/* Floating Multimedia Whiteboard Modal */}
+          {showWhiteboard && (
+            <MultimediaWhiteboard onClose={() => setShowWhiteboard(false)} />
           )}
 
           {/* 12-Col Zen CBT Layout: 9-Col Questions + 3-Col Sticky Question Navigator Grid */}

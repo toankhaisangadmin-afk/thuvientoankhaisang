@@ -1,0 +1,613 @@
+{
+  "schemaVersion": "1.0.0-vnedu-parent-5star",
+  "updatedAt": "2026-11-25T20:55:00.000Z",
+  "parentAccount": {
+    "id": "parent-0988112201",
+    "fullName": "Bố Nguyễn Hoàng Minh",
+    "phone": "0988 112 201",
+    "email": "phuhuynh.minhkhoi@gmail.com",
+    "relationship": "Bố",
+    "zaloNotifyEnabled": true,
+    "biometricLoginEnabled": true
+  },
+  "children": [
+    {
+      "id": "stu-12a-01",
+      "studentCode": "HS12A01",
+      "fullName": "Nguyễn Minh Khôi",
+      "gender": "Nam",
+      "dateOfBirth": "14/03/2009",
+      "stage": "high",
+      "cardTheme": "blue",
+      "classId": "2694109",
+      "classCodeHash": "ryo9xp",
+      "className": "Lớp 12A",
+      "schoolName": "Trường THPT Chuyên Toán Khai Sáng",
+      "schoolYear": "2026 - 2027",
+      "homeroomTeacherName": "Thầy Võ Quốc Duy (Toán Khai Sáng Admin)",
+      "homeroomTeacherPhone": "0905 888 999",
+      "attendanceRatePct": 98.5,
+      "overallGpa10": 9.15,
+      "conductTitle": "Học sinh Xuất sắc",
+      "unreadMessagesCount": 2,
+      "unpaidTuitionVnd": 1850000
+    },
+    {
+      "id": "stu-6a5-02",
+      "studentCode": "HS6A508",
+      "fullName": "Nguyễn Văn Minh",
+      "gender": "Nam",
+      "dateOfBirth": "20/08/2015",
+      "stage": "middle",
+      "cardTheme": "amber",
+      "classId": "2695002",
+      "classCodeHash": "thcs6a5",
+      "className": "Lớp 6A5",
+      "schoolName": "Trường THCS Lý Thường Kiệt",
+      "schoolYear": "2026 - 2027",
+      "homeroomTeacherName": "Cô Trần Thị Thu Hà",
+      "homeroomTeacherPhone": "0912 334 455",
+      "attendanceRatePct": 96.0,
+      "overallGpa10": 8.4,
+      "conductTitle": "Học sinh Giỏi",
+      "unreadMessagesCount": 1,
+      "unpaidTuitionVnd": 0
+    },
+    {
+      "id": "stu-2a3-03",
+      "studentCode": "HS2A312",
+      "fullName": "Nguyễn Ngọc Anh",
+      "gender": "Nữ",
+      "dateOfBirth": "15/04/2019",
+      "stage": "primary",
+      "cardTheme": "purple",
+      "classId": "2695003",
+      "classCodeHash": "th2a3",
+      "className": "Lớp 2A3",
+      "schoolName": "Trường Tiểu học Ngọc Khánh",
+      "schoolYear": "2026 - 2027",
+      "homeroomTeacherName": "Cô Lê Thanh Hương",
+      "homeroomTeacherPhone": "0934 556 677",
+      "attendanceRatePct": 100.0,
+      "overallGpa10": 9.5,
+      "conductTitle": "Cháu ngoan Bác Hồ",
+      "unreadMessagesCount": 0,
+      "unpaidTuitionVnd": 1450000
+    },
+    {
+      "id": "stu-mamnon-04",
+      "studentCode": "MNLA05",
+      "fullName": "Nguyễn Phương Anh",
+      "gender": "Nữ",
+      "dateOfBirth": "12/01/2022",
+      "stage": "preschool",
+      "cardTheme": "teal",
+      "classId": "2695004",
+      "classCodeHash": "mnla1",
+      "className": "Lớp Lá 1",
+      "schoolName": "Trường Mầm non Hoa Sen",
+      "schoolYear": "2026 - 2027",
+      "homeroomTeacherName": "Cô Phạm Mai Chi",
+      "homeroomTeacherPhone": "0978 990 011",
+      "attendanceRatePct": 95.0,
+      "overallGpa10": 10.0,
+      "conductTitle": "Bé Ngoan Xuất Sắc",
+      "unreadMessagesCount": 1,
+      "unpaidTuitionVnd": 2200000
+    }
+  ],
+  "subjectGrades": [
+    {
+      "id": "grd-12a-toan",
+      "childId": "stu-12a-01",
+      "semester": "HK1",
+      "schoolYear": "2026 - 2027",
+      "subjectId": "toan",
+      "subjectName": "Toán học (THPT 2025-2026)",
+      "teacherName": "Thầy Võ Quốc Duy",
+      "starRating": 3,
+      "ratingLabel": "Hoàn thành tốt",
+      "regularScores": [9.0, 9.5, 9.25],
+      "midtermScore": 9.25,
+      "finalScore": 9.5,
+      "averageScore": 9.35,
+      "teacherComment": "Tư duy khảo sát hàm số, bài toán tối ưu hóa thực tế và hình tọa độ Oxyz rất vững vàng. Đạt 9.25/10 đề KSCL Chương I trên Azota LMS.",
+      "weakMicroSkills": [
+        "Cực trị hàm hợp chứa dấu giá trị tuyệt đối",
+        "Xác suất có điều kiện & Công thức Bayes"
+      ],
+      "recommendedPracticeExamId": "azt-doc-10279"
+    },
+    {
+      "id": "grd-12a-ly",
+      "childId": "stu-12a-01",
+      "semester": "HK1",
+      "schoolYear": "2026 - 2027",
+      "subjectId": "vat-li",
+      "subjectName": "Vật lí",
+      "teacherName": "Thầy Đặng Quốc Tuấn",
+      "starRating": 3,
+      "ratingLabel": "Hoàn thành tốt",
+      "regularScores": [8.5, 9.0, 8.75],
+      "midtermScore": 8.75,
+      "finalScore": 9.0,
+      "averageScore": 8.85,
+      "teacherComment": "Nắm chắc vật lý nhiệt và khí lý tưởng, giải nhanh câu trả lời ngắn chính xác.",
+      "weakMicroSkills": [
+        "Đồ thị trạng thái khí lý tưởng p-V-T"
+      ]
+    },
+    {
+      "id": "grd-12a-hoa",
+      "childId": "stu-12a-01",
+      "semester": "HK1",
+      "schoolYear": "2026 - 2027",
+      "subjectId": "hoa-hoc",
+      "subjectName": "Hóa học",
+      "teacherName": "Cô Nguyễn Thu Trang",
+      "starRating": 3,
+      "ratingLabel": "Hoàn thành tốt",
+      "regularScores": [9.0, 8.5],
+      "midtermScore": 9.0,
+      "finalScore": 9.25,
+      "averageScore": 9.05,
+      "teacherComment": "Kỹ năng biện luận Ester - Lipid và Carbohydrate rất tốt."
+    },
+    {
+      "id": "grd-12a-anh",
+      "childId": "stu-12a-01",
+      "semester": "HK1",
+      "schoolYear": "2026 - 2027",
+      "subjectId": "tieng-anh",
+      "subjectName": "Tiếng Anh",
+      "teacherName": "Cô Hoàng Bích Ngọc",
+      "starRating": 3,
+      "ratingLabel": "Hoàn thành tốt",
+      "regularScores": [9.5, 9.0, 9.5],
+      "midtermScore": 9.25,
+      "finalScore": 9.5,
+      "averageScore": 9.4,
+      "teacherComment": "Từ vựng học thuật và kỹ năng đọc hiểu Cloze Test đạt mức xuất sắc."
+    },
+    {
+      "id": "grd-6a5-toan",
+      "childId": "stu-6a5-02",
+      "semester": "HK1",
+      "schoolYear": "2026 - 2027",
+      "subjectId": "toan-6",
+      "subjectName": "Toán 6",
+      "teacherName": "Cô Trần Thị Thu Hà",
+      "starRating": 2,
+      "ratingLabel": "Hoàn thành",
+      "regularScores": [7.5, 8.0, 7.8],
+      "midtermScore": 8.0,
+      "finalScore": 8.2,
+      "averageScore": 8.0,
+      "teacherComment": "Em tính toán số nguyên và lũy thừa khá tốt, cần trình bày lời giải hình học cẩn thận hơn.",
+      "weakMicroSkills": [
+        "Dấu hiệu chia hết và Ước chung lớn nhất"
+      ]
+    },
+    {
+      "id": "grd-2a3-tv",
+      "childId": "stu-2a3-03",
+      "semester": "HK1",
+      "schoolYear": "2026 - 2027",
+      "subjectId": "tieng-viet-2",
+      "subjectName": "Tiếng Việt",
+      "teacherName": "Cô Lê Thanh Hương",
+      "starRating": 3,
+      "ratingLabel": "Hoàn thành tốt",
+      "regularScores": [9.0, 9.5],
+      "midtermScore": 9.0,
+      "finalScore": 9.5,
+      "averageScore": 9.5,
+      "teacherComment": "Kỹ năng đọc to, rõ ràng, viết chữ đẹp và đặt câu sáng tạo."
+    },
+    {
+      "id": "grd-2a3-toan",
+      "childId": "stu-2a3-03",
+      "semester": "HK1",
+      "schoolYear": "2026 - 2027",
+      "subjectId": "toan-2",
+      "subjectName": "Toán",
+      "teacherName": "Cô Lê Thanh Hương",
+      "starRating": 3,
+      "ratingLabel": "Hoàn thành tốt",
+      "regularScores": [9.5, 10.0],
+      "midtermScore": 9.5,
+      "finalScore": 9.5,
+      "averageScore": 9.5,
+      "teacherComment": "Kỹ năng tính toán cộng trừ có nhớ trong phạm vi 100 rất nhanh và chính xác."
+    }
+  ],
+  "inboxMessages": [
+    {
+      "id": "msg-001",
+      "idempotencyKey": "azota-score-10279-stu-12a-01",
+      "childId": "stu-12a-01",
+      "channel": "OTT",
+      "category": "grade_announcement",
+      "senderName": "Trường THPT Chuyên Toán Khai Sáng",
+      "title": "Thông báo kết quả Đề KSCL Chương I (Azota LMS)",
+      "content": "KQ bài thi ĐỀ KSCL CHƯƠNG I_NÂNG CAO của HS Nguyễn Minh Khôi (Lớp 12A): Tổng điểm 9.25/10 (Phần I: 2.75đ | Phần II Đúng/Sai: 3.50đ | Phần III Trả lời ngắn: 3.00đ). Nhận xét GV: Tư duy hình học không gian và trả lời ngắn đạt điểm tuyệt đối!",
+      "createdAt": "2026-11-25T19:15:00.000Z",
+      "dateLabel": "Hôm nay, Ngày 25/11/2026",
+      "timeLabel": "19:15",
+      "isRead": false,
+      "actionLinkTab": "gradebook"
+    },
+    {
+      "id": "msg-002",
+      "idempotencyKey": "ai-tutor-insight-20261125-stu-12a-01",
+      "childId": "stu-12a-01",
+      "channel": "AI_ALERT",
+      "category": "grade_announcement",
+      "senderName": "Gia Sư AI Toán Khai Sáng",
+      "title": "Phân tích lỗ hổng kiến thức & Gợi ý phiếu bài tập bù",
+      "content": "Qua 4 đề luyện tập tuần này, Minh Khôi đạt độ chính xác 94% ở Khảo sát hàm số nhưng còn nhầm dấu ở 1 mệnh đề Đúng/Sai phần 'Cực trị hàm hợp'. Phụ huynh có thể bấm để mở ngay Phiếu bài tập 5 câu chuyên đề này cho con ôn trong 10 phút.",
+      "createdAt": "2026-11-25T19:20:00.000Z",
+      "dateLabel": "Hôm nay, Ngày 25/11/2026",
+      "timeLabel": "19:20",
+      "isRead": false,
+      "actionLinkTab": "gradebook"
+    },
+    {
+      "id": "msg-003",
+      "idempotencyKey": "attendance-checkin-20261125-stu-12a-01",
+      "childId": "stu-12a-01",
+      "channel": "OTT",
+      "category": "attendance_alert",
+      "senderName": "Hệ thống Điểm danh Thông minh",
+      "title": "Điểm danh đến trường an toàn",
+      "content": "Học sinh Nguyễn Minh Khôi (Lớp 12A) đã điểm danh vào lớp lúc 06:52 sáng ngày 25/11/2026. Chúc em một ngày học tập hiệu quả!",
+      "createdAt": "2026-11-25T06:52:00.000Z",
+      "dateLabel": "Hôm nay, Ngày 25/11/2026",
+      "timeLabel": "06:52",
+      "isRead": true,
+      "actionLinkTab": "attendance"
+    },
+    {
+      "id": "msg-004",
+      "idempotencyKey": "tuition-202611-stu-12a-01",
+      "childId": "stu-12a-01",
+      "channel": "SMS",
+      "category": "tuition_notice",
+      "senderName": "Phòng Tài vụ Nhà trường",
+      "title": "Thông báo Học phí & Chuyên đề bồi dưỡng Tháng 11/2026",
+      "content": "Kính gửi Quý Phụ huynh HS Nguyễn Minh Khôi (Mã HS: HS12A01). Tổng phí tháng 11/2026 là 1.850.000đ. Quý phụ huynh có thể quét mã VietQR ngay trên ứng dụng để hoàn tất miễn phí giao dịch.",
+      "createdAt": "2026-11-24T09:00:00.000Z",
+      "dateLabel": "Hôm qua, Ngày 24/11/2026",
+      "timeLabel": "09:00",
+      "isRead": true,
+      "actionLinkTab": "tuition"
+    },
+    {
+      "id": "msg-005",
+      "idempotencyKey": "preschool-meal-20261125-stu-mamnon-04",
+      "childId": "stu-mamnon-04",
+      "channel": "OTT",
+      "category": "school_news",
+      "senderName": "Cô Phạm Mai Chi (Lớp Lá 1)",
+      "title": "Nhật ký bữa trưa & Giấc ngủ của bé Phương Anh",
+      "content": "Hôm nay bé Phương Anh ăn hết suất cơm trưa (Trứng rán, Đậu sốt cà chua, Canh cua) nhanh hơn hôm trước và ngủ trưa rất ngoan từ 11:45 đến 13:45.",
+      "createdAt": "2026-11-25T14:00:00.000Z",
+      "dateLabel": "Hôm nay, Ngày 25/11/2026",
+      "timeLabel": "14:00",
+      "isRead": false,
+      "actionLinkTab": "preschool_suite"
+    }
+  ],
+  "attendanceAndTimetables": [
+    {
+      "id": "att-12a-20261125",
+      "childId": "stu-12a-01",
+      "date": "2026-11-25",
+      "dayOfWeekLabel": "Thứ 4 (25/11/2026)",
+      "status": "present",
+      "checkInTime": "06:52",
+      "checkOutTime": "16:40",
+      "teacherDailyNote": "Minh Khôi phát biểu xây dựng bài sôi nổi trong tiết Toán khảo sát hàm số và hoàn thành đầy đủ bài tập trên Azota LMS.",
+      "periods": [
+        {
+          "periodIndex": 1,
+          "timeRange": "07:00 - 07:45",
+          "subjectName": "Toán (Giải tích 12)",
+          "lessonTopic": "Bài 4: Khảo sát sự biến thiên và vẽ đồ thị của hàm số",
+          "roomOrNote": "Phòng A201 • Thầy Võ Quốc Duy"
+        },
+        {
+          "periodIndex": 2,
+          "timeRange": "07:50 - 08:35",
+          "subjectName": "Toán (Chuyên đề Thực tiễn)",
+          "lessonTopic": "Bài 5: Ứng dụng đạo hàm giải bài toán tối ưu hóa kinh tế - kỹ thuật",
+          "roomOrNote": "Phòng A201 • Làm đề Azota #ehjh1f"
+        },
+        {
+          "periodIndex": 3,
+          "timeRange": "08:50 - 09:35",
+          "subjectName": "Vật lí 12",
+          "lessonTopic": "Phương trình trạng thái khí lý tưởng & Đồ thị đẳng quá trình",
+          "roomOrNote": "Phòng Lab Vật lí"
+        },
+        {
+          "periodIndex": 4,
+          "timeRange": "09:40 - 10:25",
+          "subjectName": "Tiếng Anh",
+          "lessonTopic": "Academic Reading & IELTS/THPTQG Lexical Cloze",
+          "roomOrNote": "Phòng A201"
+        },
+        {
+          "periodIndex": 5,
+          "timeRange": "14:00 - 16:30",
+          "subjectName": "Luyện đề CBT 3 Phần (Ca chiều)",
+          "lessonTopic": "Giải chi tiết Đề ôn tập Tốt nghiệp THPT Sở Bắc Ninh (#uqq8z0)",
+          "roomOrNote": "Phòng Máy tính CBT"
+        }
+      ]
+    },
+    {
+      "id": "att-mamnon-20261125",
+      "childId": "stu-mamnon-04",
+      "date": "2026-11-25",
+      "dayOfWeekLabel": "Thứ 4 (25/11/2026)",
+      "status": "present",
+      "checkInTime": "07:35",
+      "checkOutTime": "16:30",
+      "teacherDailyNote": "Bé ăn nhanh hơn hôm trước và không còn để lại thức ăn thừa. Tích cực tham gia trò chơi nhận biết hình khối và phép trừ phạm vi 5.",
+      "periods": [
+        {
+          "periodIndex": 1,
+          "timeRange": "08:00 - 09:00",
+          "subjectName": "Thể dục sáng & Điểm danh",
+          "lessonTopic": "Vận động theo nhạc & Kiểm tra sức khỏe đầu ngày",
+          "roomOrNote": "Sân trường Mầm non Hoa Sen"
+        },
+        {
+          "periodIndex": 2,
+          "timeRange": "10:00 - 10:45",
+          "subjectName": "HĐC; Hoạt động trải nghiệm; Kỹ năng sống",
+          "lessonTopic": "Tem thư - Làm quen với Phép trừ và Hình khối màu sắc",
+          "roomOrNote": "Lớp Lá 1 • Cô Phạm Mai Chi"
+        },
+        {
+          "periodIndex": 3,
+          "timeRange": "10:50 - 14:00",
+          "subjectName": "Hoạt động ăn trưa & Ngủ trưa",
+          "lessonTopic": "Rửa tay bằng xà phòng trước bữa ăn, ăn hết suất và ngủ đúng giờ",
+          "roomOrNote": "Phòng ăn & Phòng ngủ Lớp Lá 1"
+        }
+      ]
+    }
+  ],
+  "leaveRequests": [
+    {
+      "id": "leave-001",
+      "childId": "stu-12a-01",
+      "childName": "Nguyễn Minh Khôi",
+      "className": "Lớp 12A",
+      "fromDate": "2026-11-18",
+      "toDate": "2026-11-18",
+      "session": "BUOI_CHIEU",
+      "reasonCategory": "Tham gia kỳ thi / Sự kiện",
+      "reasonDetail": "Em tham dự vòng sơ khảo Đội tuyển Học sinh giỏi Toán cấp Thành phố.",
+      "parentPhone": "0988 112 201",
+      "createdAt": "2026-11-17T20:10:00.000Z",
+      "approvalStatus": "approved",
+      "approvedByTeacher": "Thầy Võ Quốc Duy"
+    }
+  ],
+  "tuitionInvoices": [
+    {
+      "id": "INV-202611-HS12A01",
+      "childId": "stu-12a-01",
+      "childName": "Nguyễn Minh Khôi",
+      "studentCode": "HS12A01",
+      "className": "Lớp 12A",
+      "schoolName": "Trường THPT Chuyên Toán Khai Sáng",
+      "billingMonth": "Tháng 11/2026",
+      "dueDate": "30/11/2026",
+      "status": "unpaid",
+      "bankBin": "970436",
+      "bankName": "Vietcombank",
+      "bankAccountNo": "1029384756",
+      "bankAccountName": "TRUONG THPT TOAN KHAI SANG",
+      "totalAmountVnd": 1850000,
+      "items": [
+        {
+          "name": "Học phí chính khóa & Chuyên đề Toán Khối 12 (Tháng 11/2026)",
+          "amountVnd": 1200000
+        },
+        {
+          "name": "Phí phòng thi máy tính CBT & Tài khoản Azota/VinaTest Pro",
+          "amountVnd": 350000
+        },
+        {
+          "name": "Tiền ăn trưa bán trú & Nước uống (20 buổi)",
+          "amountVnd": 300000
+        }
+      ]
+    },
+    {
+      "id": "INV-202610-HS12A01",
+      "childId": "stu-12a-01",
+      "childName": "Nguyễn Minh Khôi",
+      "studentCode": "HS12A01",
+      "className": "Lớp 12A",
+      "schoolName": "Trường THPT Chuyên Toán Khai Sáng",
+      "billingMonth": "Tháng 10/2026",
+      "dueDate": "30/10/2026",
+      "status": "paid",
+      "paidAt": "2026-10-15T14:22:10.000Z",
+      "paymentMethod": "VietQR Napas 247",
+      "transactionRef": "VCB20261015889912",
+      "bankBin": "970436",
+      "bankName": "Vietcombank",
+      "bankAccountNo": "1029384756",
+      "bankAccountName": "TRUONG THPT TOAN KHAI SANG",
+      "totalAmountVnd": 1850000,
+      "items": [
+        {
+          "name": "Học phí chính khóa & Chuyên đề Toán Khối 12 (Tháng 10/2026)",
+          "amountVnd": 1200000
+        },
+        {
+          "name": "Phí phòng thi máy tính CBT & Tài khoản Azota/VinaTest Pro",
+          "amountVnd": 350000
+        },
+        {
+          "name": "Tiền ăn trưa bán trú & Nước uống (20 buổi)",
+          "amountVnd": 300000
+        }
+      ]
+    },
+    {
+      "id": "INV-202611-MNLA05",
+      "childId": "stu-mamnon-04",
+      "childName": "Nguyễn Phương Anh",
+      "studentCode": "MNLA05",
+      "className": "Lớp Lá 1",
+      "schoolName": "Trường Mầm non Hoa Sen",
+      "billingMonth": "Tháng 11/2026",
+      "dueDate": "30/11/2026",
+      "status": "unpaid",
+      "bankBin": "970422",
+      "bankName": "MBBank",
+      "bankAccountNo": "098877665544",
+      "bankAccountName": "TRUONG MAM NON HOA SEN",
+      "totalAmountVnd": 2200000,
+      "items": [
+        {
+          "name": "Học phí chăm sóc & Giáo dục Mầm non (Tháng 11/2026)",
+          "amountVnd": 1300000
+        },
+        {
+          "name": "Tiền ăn dinh dưỡng 3 bữa Sáng - Trưa - Phụ chiều (22 ngày)",
+          "amountVnd": 900000
+        }
+      ]
+    }
+  ],
+  "goodChildAwards": [
+    {
+      "id": "award-w1",
+      "childId": "stu-mamnon-04",
+      "monthLabel": "Tháng 11, năm 2026",
+      "weekLabel": "Tuần 1",
+      "awardType": "effort_medal",
+      "title": "Huy hiệu Cố Gắng Hòa Nhập",
+      "teacherComment": "Cháu cần thời gian để làm quen với các bạn hơn trong giờ hoạt động góc."
+    },
+    {
+      "id": "award-w2",
+      "childId": "stu-mamnon-04",
+      "monthLabel": "Tháng 11, năm 2026",
+      "weekLabel": "Tuần 2",
+      "awardType": "gold_rosette",
+      "title": "Phiếu Bé Ngoan Xuất Sắc",
+      "teacherComment": "Cháu tiến bộ về đi vệ sinh, ăn ngon miệng, ngủ đúng giờ và biết tự cất đồ chơi."
+    },
+    {
+      "id": "award-w3",
+      "childId": "stu-mamnon-04",
+      "monthLabel": "Tháng 11, năm 2026",
+      "weekLabel": "Tuần 3",
+      "awardType": "gold_rosette",
+      "title": "Phiếu Bé Ngoan Xuất Sắc",
+      "teacherComment": "Cháu nhận biết được hình khối màu sắc, đếm số rất giỏi và lễ phép chào cô."
+    }
+  ],
+  "nutritionMenus": [
+    {
+      "id": "menu-20261125",
+      "childId": "stu-mamnon-04",
+      "date": "2026-11-25",
+      "dayOfWeekLabel": "Thứ 4 (25/11/2026)",
+      "totalCaloriesKcal": 1280,
+      "breakfastItems": [
+        "Phở bò tái mềm ninh xương tự nhiên",
+        "Sữa hạt óc chó hạnh nhân ấm"
+      ],
+      "lunchItems": [
+        "Cơm tám thơm dẻo",
+        "Trứng rán cuộn thịt bằm",
+        "Đậu phụ non sốt cà chua",
+        "Canh cua đồng nấu mồng tơi & mướp hương"
+      ],
+      "snackItems": [
+        "Bún cá rô đồng không xương",
+        "Nước cam tươi nguyên chất"
+      ],
+      "nutritionistNote": "Thực đơn cân đối Đạm - Vitamin C - Canxi. Bữa tối ở nhà bố mẹ nên bổ sung thêm rau xanh và cá hồi/thịt trắng cho bé."
+    }
+  ],
+  "physicalGrowthRecords": [
+    {
+      "id": "grw-202608",
+      "childId": "stu-mamnon-04",
+      "measureMonth": "08/2026",
+      "weightKg": 17.5,
+      "heightCm": 105.0,
+      "bmi": 15.87,
+      "classification": "Bình thường",
+      "healthNote": "Phát triển cân đối theo chuẩn WHO lứa tuổi 4-5 tuổi."
+    },
+    {
+      "id": "grw-202609",
+      "childId": "stu-mamnon-04",
+      "measureMonth": "09/2026",
+      "weightKg": 18.0,
+      "heightCm": 106.5,
+      "bmi": 15.87,
+      "classification": "Cao lớn độ 1",
+      "healthNote": "Chiều cao tăng trưởng tốt (+1.5cm trong 1 tháng)."
+    },
+    {
+      "id": "grw-202610",
+      "childId": "stu-mamnon-04",
+      "measureMonth": "10/2026",
+      "weightKg": 18.6,
+      "heightCm": 108.0,
+      "bmi": 15.95,
+      "classification": "Cao lớn độ 2",
+      "healthNote": "Thể lực rất tốt, vận động linh hoạt."
+    },
+    {
+      "id": "grw-202611",
+      "childId": "stu-mamnon-04",
+      "measureMonth": "11/2026",
+      "weightKg": 19.2,
+      "heightCm": 109.2,
+      "bmi": 16.1,
+      "classification": "Cao lớn độ 2",
+      "healthNote": "Sức khỏe răng miệng và thị lực đạt loại A."
+    }
+  ],
+  "medicineTickets": [
+    {
+      "id": "med-001",
+      "childId": "stu-mamnon-04",
+      "date": "2026-11-25",
+      "diseaseSymptoms": "Ho nhẹ khi đổi thời tiết sáng sớm",
+      "medicineList": "Siro thảo dược Prospan: 5ml (1 thìa đong đi kèm)",
+      "dosageTime": "11:30 (Sau bữa ăn trưa 20 phút)",
+      "parentNote": "Nhờ cô cho bé uống cùng chút nước ấm giúp gia đình ạ.",
+      "nurseConfirmed": true,
+      "confirmedBy": "Cô Phạm Mai Chi (Đã cho bé uống lúc 11:32)"
+    }
+  ],
+  "pickupRegistrations": [
+    {
+      "id": "pick-001",
+      "childId": "stu-mamnon-04",
+      "date": "2026-11-25",
+      "pickupType": "Nhờ người thân đón hộ",
+      "expectedTime": "16:45",
+      "guardianName": "Bà ngoại: Lê Thị Kim Tuyến",
+      "guardianRelation": "Bà ngoại",
+      "guardianPhone": "0905 667 788",
+      "guardianIdCard": "048158009876",
+      "status": "confirmed"
+    }
+  ]
+}

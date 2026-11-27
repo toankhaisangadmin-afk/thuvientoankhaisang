@@ -33,6 +33,7 @@ import {
 } from "./components/ThemeAndPwaControls";
 import { ParentReportViewer } from "./modules/ecosystem/ParentReportViewer";
 import VinaTestArenaModule from "./modules/vinatest/VinaTestArenaModule";
+import { AzotaTeacherClassroomLMS } from "./modules/azota-lms/AzotaTeacherClassroomLMS";
 import { reconcileLibraryWithSeed } from "./modules/vinatest/vinatest-importer";
 import seedDataRaw from "./modules/vinatest/vinatest-seed-data.json";
 import type {
@@ -95,7 +96,7 @@ const AdminGovernancePanel = lazy(() =>
 
 const seedLibrary = seedDataRaw as unknown as VinaTestDataLibrary;
 
-type MainTab = "overview" | "arena" | "studio" | "classrooms" | "vault_help" | "admin";
+type MainTab = "overview" | "arena" | "studio" | "classrooms" | "vault_help" | "admin" | "azota_lms";
 
 const STORAGE_KEY_PREFIX = "toankhaisang_db_v6_";
 const LEGACY_STORAGE_KEY_PREFIX = "toankhaisang_vinatest_db_v5_";
@@ -485,30 +486,36 @@ export default function App() {
       shortLabel: "Quản trị",
       icon: ShieldCheck,
     };
+    const azotaItem = {
+      id: "azota_lms" as MainTab,
+      label: "Azota LMS",
+      shortLabel: "Azota LMS",
+      icon: GraduationCap,
+    };
     if (activePersona === "teacher") {
       const items = [
         { id: "overview" as MainTab, label: "Bảng điều khiển", shortLabel: "Trang chủ", icon: Compass },
+        azotaItem,
         { id: "studio" as MainTab, label: "Xưởng Đề", shortLabel: "Xưởng Đề", icon: Wand2 },
         { id: "classrooms" as MainTab, label: "Lớp & Chấm bài", shortLabel: "Lớp học", icon: Users },
         { id: "arena" as MainTab, label: "Kho Đề 2.067", shortLabel: "Kho Đề", icon: Trophy },
-        ...(isAdmin
-          ? [adminItem]
-          : [{ id: "vault_help" as MainTab, label: "Hỏi đáp", shortLabel: "Hỏi đáp", icon: HeartHandshake }]),
+        ...(isAdmin ? [adminItem] : []),
       ];
       return items;
     }
     if (activePersona === "volunteer") {
       const items = [
         { id: "overview" as MainTab, label: "Trực chiến", shortLabel: "Trang chủ", icon: Compass },
+        azotaItem,
         { id: "vault_help" as MainTab, label: "Hàng đợi Trợ giúp", shortLabel: "Trợ giúp", icon: HeartHandshake },
         { id: "arena" as MainTab, label: "Kho Đề 2.067", shortLabel: "Kho Đề", icon: Trophy },
-        { id: "classrooms" as MainTab, label: "Lớp học", shortLabel: "Lớp học", icon: Users },
         ...(isAdmin ? [adminItem] : []),
       ];
       return items;
     }
     return [
       { id: "overview" as MainTab, label: "Trang chủ", shortLabel: "Trang chủ", icon: Compass },
+      azotaItem,
       { id: "arena" as MainTab, label: "Phòng thi & Kho Đề", shortLabel: "Phòng thi", icon: Trophy },
       { id: "classrooms" as MainTab, label: "Lớp học", shortLabel: "Lớp học", icon: Users },
       { id: "vault_help" as MainTab, label: "Thư viện & Hỏi bài", shortLabel: "Thư viện", icon: HeartHandshake },
@@ -1176,6 +1183,22 @@ export default function App() {
                 </p>
               </button>
             </section>
+          </div>
+        )}
+
+        {activeTab === "azota_lms" && (
+          <div className="pt-3">
+            <AzotaTeacherClassroomLMS
+              currentUser={{
+                uid: activeUid,
+                displayName,
+                email: firebaseUser?.email,
+                role: activePersona === "teacher" ? "teacher" : "student",
+              }}
+              onSyncExamToGlobalArena={(exam) => {
+                showToast(`Đã đồng bộ đề "${exam.title}" sang Thư Viện Toán Khai Sáng!`);
+              }}
+            />
           </div>
         )}
 
