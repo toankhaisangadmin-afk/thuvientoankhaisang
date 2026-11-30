@@ -27,7 +27,13 @@ import {
   resetAzotaLocalDatabaseToSeed,
   saveAzotaLocalDatabase,
 } from "./azota-importer";
-import { azotaMathRepo, type AppliedMathQuestion, type GradeLevel } from "./azota-seed-service";
+import {
+  azotaMathRepo,
+  saveUserExamAttempt,
+  type AppliedMathQuestion,
+  type GradeLevel,
+} from "./azota-seed-service";
+import { syncCompletedExamAttemptUseCase } from "../../application/use-cases/examAndClassroomUseCases";
 
 export type AzotaMainNavTab =
   | "dashboard_welcome"
@@ -585,6 +591,24 @@ export const AzotaTeacherClassroomLMS: React.FC<AzotaTeacherClassroomLMSProps> =
       breakdown: graded.questionBreakdown,
     });
     setExamSessionSubmitted(true);
+    saveUserExamAttempt({
+      attemptId: newSubmission.id,
+      examId: newSubmission.examId,
+      userId: currentUser?.uid || newSubmission.studentId,
+      startedAt: newSubmission.startedAt,
+      submittedAt: newSubmission.submittedAt,
+      score10: graded.score10,
+      answers: { ...studentMcqAnswers, ...studentShortAnswers },
+      isCompleted: true,
+    });
+    void syncCompletedExamAttemptUseCase({
+      examId: newSubmission.examId,
+      examTitle: activeExamForStudent.title,
+      score10: graded.score10,
+      totalQuestions: activeExamForStudent.questions.length,
+      completedAt: newSubmission.submittedAt,
+      answers: { ...studentMcqAnswers, ...studentShortAnswers },
+    });
     showToast(`Nộp bài thành công! Điểm của ${studentName}: ${graded.score10}/10 điểm.`);
   };
 

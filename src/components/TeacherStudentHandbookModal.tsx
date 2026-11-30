@@ -157,6 +157,23 @@ const HANDBOOK_SECTIONS: HandbookSection[] = [
     quickTab: "vnedu_parent",
     quickTabLabel: "Mở Sổ Liên Lạc",
   },
+  {
+    id: "gv-8-automation",
+    role: "teacher",
+    badge: "Bước 8 · Không Giấy Tờ",
+    title: "Giáo án CV 5512 AI, Sổ điểm số TT 70/89, Báo cáo BGH & Chia sẻ QR 1 chạm",
+    summary:
+      "Tự động hóa trọn bộ hồ sơ sổ sách, giáo án và nhân bản tài nguyên giữa các giáo viên trong Tổ chuyên môn.",
+    steps: [
+      "Trong 'Xưởng Đề', chuyển sang tab 'Giáo Án CV 5512 (Phụ lục IV) & Slide' để AI soạn đủ 4 hoạt động + 3 câu khởi động trong 30 giây, xuất thẳng Google Docs / Slides và chuyển thành Đề 15 phút.",
+      "Trong 'Lớp & Chấm bài' → 'Sổ Điểm Số & Báo Cáo BGH', xem bảng điểm Học bạ số chuẩn Thông tư 22/27/70/89 (có đánh dấu tiến bộ cá nhân IEP), xuất Google Sheets hoặc nhờ AI viết Báo cáo Tổ chuyên môn / BGH / Họp Phụ huynh.",
+      "Bấm 'Chia sẻ (QR Nhân bản)' ở Giáo án hoặc Đề thi để tạo mã QR và link ?share=... gửi nhóm Zalo Tổ chuyên môn — đồng nghiệp chỉ cần 1 chạm để nhân bản về Studio riêng.",
+    ],
+    proTip:
+      "AI soạn giáo án và báo cáo sử dụng bộ nhớ đệm SHA-256 trên Edge giúp phản hồi tức thì ở các chủ đề phổ biến mà không tốn hạn mức.",
+    quickTab: "studio",
+    quickTabLabel: "Mở Giáo án 5512",
+  },
   // STUDENT & PARENT SECTIONS
   {
     id: "hs-1-join",
@@ -320,7 +337,7 @@ export const TeacherStudentHandbookModal: React.FC<TeacherStudentHandbookModalPr
               }`}
             >
               <GraduationCap className="h-3.5 w-3.5" />
-              <span>Cẩm nang Giáo viên (7 bước)</span>
+              <span>Cẩm nang Giáo viên (8 bước)</span>
             </button>
             <button
               type="button"

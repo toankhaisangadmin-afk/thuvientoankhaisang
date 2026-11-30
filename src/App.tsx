@@ -8,12 +8,15 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Compass,
+  FileSpreadsheet,
+  FileText,
   Flame,
   GraduationCap,
   HeartHandshake,
   LogIn,
   LogOut,
   Repeat,
+  Search,
   ShieldCheck,
   Snowflake,
   Sparkles,
@@ -21,6 +24,7 @@ import {
   Trophy,
   User,
   Users,
+  Video,
   Wand2,
   X,
 } from "lucide-react";
@@ -32,6 +36,7 @@ import {
   type ThemeMode,
 } from "./components/ThemeAndPwaControls";
 import { TeacherStudentHandbookModal } from "./components/TeacherStudentHandbookModal";
+import { SharedResourceViewerModal } from "./components/SharedResourceViewerModal";
 import { ParentReportViewer } from "./modules/ecosystem/ParentReportViewer";
 import VinaTestArenaModule from "./modules/vinatest/VinaTestArenaModule";
 import { AzotaTeacherClassroomLMS } from "./modules/azota-lms/AzotaTeacherClassroomLMS";
@@ -62,8 +67,10 @@ import {
 import {
   createHelpTicket,
   ensureUserProfile,
+  generateShortId,
   isRootAdminEmail,
   savePersonalVaultItem,
+  saveQuestionToCanonicalBank,
   subscribeAdminRecord,
   subscribeCanonicalQuestions,
   subscribeCommunityHelpers,
@@ -74,6 +81,14 @@ import {
   subscribeTeacherClassrooms,
   updateUserProfileFields,
 } from "./services/firestoreEcosystem";
+import {
+  flushPendingOfflineDataUseCase,
+  hydrateOfflineKnowledgeUseCase,
+  loadSharedResourceUseCase,
+  remixSharedResourceUseCase,
+} from "./application/use-cases/examAndClassroomUseCases";
+import type { LessonPlan5512, SharedResourceRecord } from "./domain/ports";
+import { geminiEdgeAiGateway } from "./infrastructure/cloudflare/CloudflareEdgeAdapter";
 
 const TeacherStudioPanel = lazy(() =>
   import("./modules/ecosystem/TeacherStudioPanel").then((m) => ({
@@ -180,6 +195,36 @@ export default function App() {
   const [showHandbookModal, setShowHandbookModal] = useState(false);
   const [toastNotice, setToastNotice] = useState<string | null>(null);
 
+  // Viral Colleague Share Deep-Link (?share=<slug>) & Direct Cockpit Routing
+  const [shareSlugParam, setShareSlugParam] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("share");
+    } catch {
+      return null;
+    }
+  });
+  const [sharedResource, setSharedResource] = useState<SharedResourceRecord | null>(null);
+  const [sharedLoading, setSharedLoading] = useState(false);
+  const [studioInitialMode, setStudioInitialMode] = useState<"exam_bank" | "lesson_5512">(
+    "exam_bank",
+  );
+  const [remixedLessonPlan, setRemixedLessonPlan] = useState<LessonPlan5512 | null>(null);
+  const [remixedExamSeed, setRemixedExamSeed] = useState<{
+    title: string;
+    questionIds: string[];
+    nonce: number;
+  } | null>(null);
+  const [classroomInitialSubTab, setClassroomInitialSubTab] = useState<
+    | "assignments"
+    | "roster"
+    | "submissions"
+    | "discussions"
+    | "live_workspace"
+    | "gradebook_reports"
+  >("assignments");
+  const [classroomSubTabNonce, setClassroomSubTabNonce] = useState<number>(0);
+  const [teacherQuickQuery, setTeacherQuickQuery] = useState("");
+
   const [externalCustomExam, setExternalCustomExam] = useState<{
     title: string;
     questions: MultipleChoiceQuestion[];
@@ -249,10 +294,45 @@ export default function App() {
     }
   }, [firebaseUser, userProfile?.themePreference, setTheme]);
 
-  // Subscribe to core Firestore data when authenticated
+  // Hydrate 338+ Applied Math library from IndexedDB & auto-flush Offline Outbox when online
+  useEffect(() => {
+    void hydrateOfflineKnowledgeUseCase();
+    const handleOnline = () => {
+      void flushPendingOfflineDataUseCase();
+    };
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, []);
+
+  // Load Shared Resource if URL contains ?share=<slug>
+  useEffect(() => {
+    if (!shareSlugParam) {
+      setSharedResource(null);
+      setSharedLoading(false);
+      return;
+    }
+    let active = true;
+    setSharedLoading(true);
+    void loadSharedResourceUseCase(shareSlugParam)
+      .then((res) => {
+        if (active) setSharedResource(res);
+      })
+      .catch(() => {
+        if (active) setSharedResource(null);
+      })
+      .finally(() => {
+        if (active) setSharedLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shareSlugParam]);
+
+  // Always-on lightweight identity & admin check (~2 docs total)
   useEffect(() => {
     if (!firebaseUser) return;
     const uid = firebaseUser.uid;
+    void flushPendingOfflineDataUseCase();
 
     const unsubProfile = onSnapshot(
       doc(db, "users", uid),
@@ -262,35 +342,76 @@ export default function App() {
       (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`),
     );
     const unsubAdmin = subscribeAdminRecord(uid, setHasAdminRecord);
-    const unsubBank = subscribeCanonicalQuestions(uid, setCanonicalQuestions);
-    const unsubTeacherClasses = subscribeTeacherClassrooms(uid, setTeacherClassrooms);
-    const unsubEnrolled = subscribeEnrolledClasses(uid, setEnrolledClassRefs);
-    const unsubVault = subscribePersonalVault(uid, setVaultItems);
-    const unsubTickets = subscribeHelpTickets(setHelpTickets);
-    const unsubHelpers = subscribeCommunityHelpers(setCommunityHelpers);
 
     return () => {
       unsubProfile();
       unsubAdmin();
-      unsubBank();
-      unsubTeacherClasses();
-      unsubEnrolled();
-      unsubVault();
-      unsubTickets();
-      unsubHelpers();
     };
   }, [firebaseUser]);
 
-  // Subscribe submissions based on active personaMode
+  // Lazy Firestore subscription: Canonical Question Bank (only when Arena / Studio / Classrooms / Vault / Teacher Home active)
   useEffect(() => {
     if (!firebaseUser) return;
-    const unsubSubs = subscribeSubmissionsForRole(
-      firebaseUser.uid,
-      activePersona,
-      setSubmissions,
-    );
-    return () => unsubSubs();
-  }, [firebaseUser, activePersona]);
+    const needsBank =
+      activeTab === "studio" ||
+      activeTab === "classrooms" ||
+      activeTab === "arena" ||
+      activeTab === "vault_help" ||
+      (activePersona === "teacher" && activeTab === "overview");
+    if (!needsBank) return;
+    return subscribeCanonicalQuestions(firebaseUser.uid, setCanonicalQuestions);
+  }, [firebaseUser, activeTab, activePersona]);
+
+  // Lazy Firestore subscription: Teacher Classrooms
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const needsTeacherClasses =
+      activePersona === "teacher" || activeTab === "classrooms" || activeTab === "studio";
+    if (!needsTeacherClasses) return;
+    return subscribeTeacherClassrooms(firebaseUser.uid, setTeacherClassrooms);
+  }, [firebaseUser, activeTab, activePersona]);
+
+  // Lazy Firestore subscription: Enrolled Student Classrooms
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const needsEnrolled = activePersona === "student" || activeTab === "classrooms";
+    if (!needsEnrolled) return;
+    return subscribeEnrolledClasses(firebaseUser.uid, setEnrolledClassRefs);
+  }, [firebaseUser, activeTab, activePersona]);
+
+  // Lazy Firestore subscription: Personal Spaced-Repetition Vault
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const needsVault =
+      activeTab === "vault_help" || (activePersona === "student" && activeTab === "overview");
+    if (!needsVault) return;
+    return subscribePersonalVault(firebaseUser.uid, setVaultItems);
+  }, [firebaseUser, activeTab, activePersona]);
+
+  // Lazy Firestore subscription: Peer Help Realtime Tickets & Helpers
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const needsHelp =
+      activeTab === "vault_help" ||
+      activeTab === "admin" ||
+      ((activePersona === "volunteer" || activePersona === "teacher") && activeTab === "overview");
+    if (!needsHelp) return;
+    const unsubTickets = subscribeHelpTickets(setHelpTickets);
+    const unsubHelpers = subscribeCommunityHelpers(setCommunityHelpers);
+    return () => {
+      unsubTickets();
+      unsubHelpers();
+    };
+  }, [firebaseUser, activeTab, activePersona]);
+
+  // Lazy Firestore subscription: Submissions based on active persona & view
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const needsSubs =
+      activeTab === "classrooms" || (activePersona === "teacher" && activeTab === "overview");
+    if (!needsSubs) return;
+    return subscribeSubmissionsForRole(firebaseUser.uid, activePersona, setSubmissions);
+  }, [firebaseUser, activePersona, activeTab]);
 
   // Sync local CBT state when user changes
   useEffect(() => {
@@ -364,32 +485,21 @@ export default function App() {
         history: Array<{ role: "user" | "assistant"; text: string }>;
       },
     ): Promise<string> => {
-      const response = await fetch("/api/ai-tutor", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
+      const res = await geminiEdgeAiGateway.askSocraticHint({
+        prompt,
+        question: {
+          id: question.id,
+          content: question.content,
+          grade: question.grade,
+          chapter: question.chapter,
+          topic: question.topic,
+          questionCategory: question.questionCategory,
+          difficulty: question.difficulty,
         },
-        body: JSON.stringify({
-          prompt,
-          question: {
-            id: question.id,
-            content: question.content,
-            grade: question.grade,
-            chapter: question.chapter,
-            topic: question.topic,
-            questionCategory: question.questionCategory,
-            difficulty: question.difficulty,
-          },
-          followUpMessage: followUp?.message,
-          conversationHistory: followUp?.history,
-        }),
+        followUpMessage: followUp?.message,
+        conversationHistory: followUp?.history,
       });
-
-      const payload = (await response.json()) as { reply?: string; error?: string };
-      if (!response.ok || !payload.reply) {
-        throw new Error(payload.error || "Không thể nhận phản hồi từ Gia sư AI Socratic.");
-      }
-      return payload.reply;
+      return res.reply;
     },
     [],
   );
@@ -440,6 +550,130 @@ export default function App() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Không thể mở phiếu trợ giúp.");
     }
+  };
+
+  const clearShareSlugParam = () => {
+    setShareSlugParam(null);
+    setSharedResource(null);
+    try {
+      window.history.replaceState({}, "", "/");
+    } catch {
+      // ignore history errors
+    }
+  };
+
+  const handleRemixSharedResource = async (resource: SharedResourceRecord) => {
+    if (!firebaseUser) {
+      showToast("Đăng nhập Google để nhân bản tài nguyên về Studio của Thầy/Cô!");
+      setShowAccountModal(true);
+      throw new Error("Cần đăng nhập Google trước khi nhân bản về Studio.");
+    }
+    await remixSharedResourceUseCase(resource.shareSlug).catch(() => {});
+    if (activePersona !== "teacher") {
+      await handleSwitchPersona("teacher").catch(() => {});
+    }
+    if (resource.resourceType === "lesson_plan") {
+      const lpPayload = resource.payload as Partial<LessonPlan5512>;
+      const nowIso = new Date().toISOString();
+      const emptyStage = (title: string, durationMin: number) => ({
+        title,
+        durationMin,
+        goal: "",
+        content: "",
+        expectedProduct: "",
+        organization: "",
+      });
+      const clonedLesson: LessonPlan5512 = {
+        id: `lp_remix_${Date.now().toString(36)}`,
+        authorUid: firebaseUser.uid,
+        authorName: displayName,
+        lessonTitle: lpPayload.lessonTitle
+          ? `${lpPayload.lessonTitle} (Bản nhân bản)`
+          : resource.title,
+        subjectName: lpPayload.subjectName || resource.subjectName,
+        gradeLevel: lpPayload.gradeLevel || resource.gradeLevel,
+        textbookSeries: lpPayload.textbookSeries || "Kết nối tri thức với cuộc sống",
+        durationPeriods: lpPayload.durationPeriods || 1,
+        objectives: lpPayload.objectives || {
+          knowledge: "",
+          competencies: "",
+          qualities: "",
+        },
+        equipment: lpPayload.equipment || "",
+        activities: lpPayload.activities || {
+          khoiDong: emptyStage("Hoạt động 1: Khởi động", 5),
+          hinhThanhKienThuc: emptyStage("Hoạt động 2: Hình thành kiến thức", 20),
+          luyenTap: emptyStage("Hoạt động 3: Luyện tập", 12),
+          vanDung: emptyStage("Hoạt động 4: Vận dụng", 8),
+        },
+        homework: lpPayload.homework || "",
+        quickQuizSeeds: lpPayload.quickQuizSeeds || [],
+        googleDocUrl: "",
+        googleSlidesUrl: "",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      setRemixedLessonPlan(clonedLesson);
+      setStudioInitialMode("lesson_5512");
+      setActiveTab("studio");
+      clearShareSlugParam();
+      showToast(`Đã nhân bản Giáo án "${clonedLesson.lessonTitle}" về Xưởng Giáo Án CV 5512!`);
+      return;
+    }
+
+    const questionsList = Array.isArray(resource.payload?.questions)
+      ? (resource.payload.questions as Array<Partial<MultipleChoiceQuestion>>)
+      : [];
+    const savedIds: string[] = [];
+    for (const q of questionsList.slice(0, 30)) {
+      if (!q.content) continue;
+      const savedId = await saveQuestionToCanonicalBank({
+        id: generateShortId("qrmx"),
+        authorId: firebaseUser.uid,
+        authorName: displayName,
+        subjectId: q.subjectId || "math",
+        topicId: q.topicId || "general",
+        trackIds: q.trackIds || ["track-thpt-qg"],
+        format: q.format || "mcq",
+        questionType: q.questionType || "calculation",
+        difficulty: q.difficulty || "thong_hieu",
+        grade: q.grade || "GRADE_12",
+        chapter: q.chapter || resource.title,
+        topic: q.topic || resource.subjectName,
+        questionCategory: q.questionCategory || "Nhân bản từ đồng nghiệp",
+        crossTopics: [],
+        parentQuestionId: q.id || "",
+        content: q.content,
+        options: q.options || [
+          { id: "A", text: "Phương án A" },
+          { id: "B", text: "Phương án B" },
+          { id: "C", text: "Phương án C" },
+          { id: "D", text: "Phương án D" },
+        ],
+        correctOptionId: q.correctOptionId || "A",
+        statements: q.statements || [],
+        shortAnswerValue: q.shortAnswerValue || "",
+        explanation: q.explanation || "",
+        structuredExplanation: q.structuredExplanation || {
+          givenInfo: "",
+          conceptHint: "",
+          stepByStep: q.explanation || "",
+          commonTrap: "",
+        },
+        approvalStatus: "draft",
+        approvedBy: "",
+      });
+      savedIds.push(savedId);
+    }
+    setRemixedExamSeed({
+      title: `${resource.title} (Bản nhân bản)`,
+      questionIds: savedIds,
+      nonce: Date.now(),
+    });
+    setStudioInitialMode("exam_bank");
+    setActiveTab("studio");
+    clearShareSlugParam();
+    showToast(`Đã nhân bản Đề thi (${savedIds.length} câu) vào Xưởng Đề của Thầy/Cô!`);
   };
 
   const mergedInitialDb = useMemo(() => {
@@ -1166,95 +1400,268 @@ export default function App() {
               </section>
             )}
 
-            {/* PERSONA 3: TEACHER DASHBOARD HOME */}
-            {activePersona === "teacher" && (
-              <section className="rounded-3xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 p-6 md:p-7">
-                <div className="grid gap-6 md:grid-cols-12 items-center">
-                  <div className="md:col-span-7 space-y-3">
-                    <div className="text-xs font-extrabold uppercase tracking-wide text-indigo-700 dark:text-indigo-400">
-                      Bảng điều khiển Giáo viên · Quản trị Dạy học
+            {/* PERSONA 3: TEACHER DAILY HABIT COCKPIT ("Nhịp Dạy Hôm Nay") */}
+            {activePersona === "teacher" && (() => {
+              const quickCommands = [
+                {
+                  id: "cmd_lp",
+                  label: "Soạn Giáo Án CV 5512 (30 giây)",
+                  keywords: "giao an 5512 phu luc iv slide",
+                  icon: FileText,
+                  action: () => {
+                    setStudioInitialMode("lesson_5512");
+                    setActiveTab("studio");
+                  },
+                },
+                {
+                  id: "cmd_exam",
+                  label: "Đóng gói Đề 12–4–6 / CBT (TT 89)",
+                  keywords: "de thi ma tran 12 4 6 cbt tt89 kho de",
+                  icon: Wand2,
+                  action: () => {
+                    setStudioInitialMode("exam_bank");
+                    setActiveTab("studio");
+                  },
+                },
+                {
+                  id: "cmd_grade",
+                  label: `Chấm liên hoàn (${pendingSubmissions.length} bài chờ)`,
+                  keywords: "cham bai lien hoan diem bai nop",
+                  icon: ClipboardCheck,
+                  action: () => {
+                    setClassroomInitialSubTab("submissions");
+                    setClassroomSubTabNonce((n) => n + 1);
+                    setActiveTab("classrooms");
+                  },
+                },
+                {
+                  id: "cmd_report",
+                  label: "Báo cáo BGH / Tổ CM & Học bạ số TT 70",
+                  keywords: "bao cao bgh to chuyen mon hoc ba so tt70 iep tt89",
+                  icon: FileSpreadsheet,
+                  action: () => {
+                    setClassroomInitialSubTab("gradebook_reports");
+                    setClassroomSubTabNonce((n) => n + 1);
+                    setActiveTab("classrooms");
+                  },
+                },
+                {
+                  id: "cmd_live",
+                  label: "Mở lớp Google Meet / Zoom Live",
+                  keywords: "meet zoom live truc tuyen lich day",
+                  icon: Video,
+                  action: () => {
+                    setClassroomInitialSubTab("live_workspace");
+                    setClassroomSubTabNonce((n) => n + 1);
+                    setActiveTab("classrooms");
+                  },
+                },
+              ];
+              const qKw = teacherQuickQuery.trim().toLowerCase();
+              const filteredCmds = qKw
+                ? quickCommands.filter(
+                    (c) =>
+                      c.label.toLowerCase().includes(qKw) ||
+                      c.keywords.toLowerCase().includes(qKw),
+                  )
+                : quickCommands;
+
+              return (
+                <section className="rounded-3xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 p-6 md:p-7 space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-extrabold uppercase tracking-wide text-indigo-700 dark:text-indigo-400">
+                        Nhịp Dạy Hôm Nay · Bảng Điều Khiển Zero-Paperwork
+                      </div>
+                      <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 leading-tight">
+                        Chào thầy/cô {displayName}
+                      </h1>
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        Tự động hóa trọn quy trình: Giáo án 5512 → Đề 12–4–6 / CBT → Chấm liên hoàn
+                        → Sổ điểm &amp; Báo cáo BGH 1 chạm.
+                      </p>
                     </div>
-                    <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 leading-tight">
-                      Chào thầy/cô {displayName}
-                    </h1>
-                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                      Biên soạn &amp; tái tạo đề 3 phần trong Xưởng Đề AI, chấm bài liên hoàn không
-                      mỏi tay và gửi báo cáo tiến độ hàng tuần cho phụ huynh chỉ với 1 chạm.
-                    </p>
-                    <div className="flex flex-wrap gap-2.5 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab("classrooms")}
-                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-blue-800 cursor-pointer"
-                      >
-                        <ClipboardCheck className="h-4 w-4" />
-                        <span>Vào Chấm liên hoàn ({pendingSubmissions.length})</span>
-                        <ArrowRight className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab("studio")}
-                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 px-4 py-2.5 text-xs font-extrabold text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100 cursor-pointer"
-                      >
-                        <Wand2 className="h-4 w-4" />
-                        <span>Mở Xưởng Biên Soạn</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab("arena")}
-                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs font-extrabold text-slate-800 dark:text-slate-100 cursor-pointer"
-                      >
-                        <Trophy className="h-4 w-4 text-amber-600" />
-                        <span>Kho 2.067 Đề &amp; In PDF</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowHandbookModal(true)}
-                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 px-4 py-2.5 text-xs font-extrabold text-emerald-900 dark:text-emerald-200 cursor-pointer"
-                      >
-                        <BookOpen className="h-4 w-4" />
-                        <span>Cẩm nang Giáo viên</span>
-                      </button>
+
+                    {/* Quick Command Bar */}
+                    <div className="w-full md:w-80 space-y-1.5">
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                        <input
+                          value={teacherQuickQuery}
+                          onChange={(e) => setTeacherQuickQuery(e.target.value)}
+                          placeholder="Tìm nhanh: 5512, CBT, BGH, chấm bài..."
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-9 pr-3 py-2 text-xs font-semibold focus:border-blue-600 focus:outline-none"
+                        />
+                      </div>
+                      {teacherQuickQuery.trim() && (
+                        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1.5 shadow-md space-y-1">
+                          {filteredCmds.length === 0 ? (
+                            <div className="px-2.5 py-1.5 text-[11px] text-slate-500">
+                              Không khớp lệnh nào.
+                            </div>
+                          ) : (
+                            filteredCmds.map((cmd) => {
+                              const CmdIcon = cmd.icon;
+                              return (
+                                <button
+                                  key={cmd.id}
+                                  type="button"
+                                  onClick={() => {
+                                    cmd.action();
+                                    setTeacherQuickQuery("");
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-blue-50 dark:hover:bg-slate-700 cursor-pointer"
+                                >
+                                  <CmdIcon className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                                  <span>{cmd.label}</span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  <div className="md:col-span-5 grid grid-cols-2 gap-3">
-                    <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/40 p-4">
-                      <div className="text-xs font-bold text-amber-900 dark:text-amber-300">
-                        Bài chờ thầy chấm
+                  {/* 3 Daily Priorities */}
+                  <div className="grid gap-3.5 md:grid-cols-3">
+                    {/* Priority 1: Live Class & Schedule */}
+                    <div className="rounded-2xl border border-cyan-200 dark:border-cyan-800 bg-cyan-50/40 dark:bg-cyan-950/30 p-4 flex flex-col justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-xs font-extrabold text-cyan-900 dark:text-cyan-200">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Video className="h-4 w-4 text-cyan-700" />
+                            <span>1. Lớp Live &amp; Lịch Dạy</span>
+                          </span>
+                          <span className="font-mono tabular-nums">
+                            {teacherClassrooms.length} lớp
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                          Mở phòng Google Meet / Zoom điểm danh &amp; đồng bộ Sổ liên lạc K-12.
+                        </p>
                       </div>
-                      <div className="mt-1 text-2xl font-extrabold text-amber-700 dark:text-amber-300 font-mono tabular-nums">
-                        {pendingSubmissions.length} bài
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClassroomInitialSubTab("live_workspace");
+                            setClassroomSubTabNonce((n) => n + 1);
+                            setActiveTab("classrooms");
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-cyan-800 cursor-pointer"
+                        >
+                          <Video className="h-3.5 w-3.5" />
+                          <span>Mở Lớp Live</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("vnedu_parent")}
+                          className="inline-flex items-center gap-1 rounded-xl border border-cyan-300 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-cyan-900 dark:text-cyan-200 cursor-pointer"
+                        >
+                          <span>Sổ Liên Lạc</span>
+                        </button>
                       </div>
                     </div>
-                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4">
-                      <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                        Lớp đang quản lý
+
+                    {/* Priority 2: Batch Grading & TT70/TT89 Gradebook */}
+                    <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/40 dark:bg-amber-950/30 p-4 flex flex-col justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                          <span className="inline-flex items-center gap-1.5">
+                            <ClipboardCheck className="h-4 w-4 text-amber-700" />
+                            <span>2. Chấm Bài &amp; Học Bạ Số</span>
+                          </span>
+                          <span className="font-mono tabular-nums text-amber-700 dark:text-amber-300">
+                            {pendingSubmissions.length} bài chờ
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                          Chấm liên hoàn Hybrid AI và xuất Sổ điểm chuẩn TT 22 / 27 / 70 / 89.
+                        </p>
                       </div>
-                      <div className="mt-1 text-2xl font-extrabold text-blue-700 dark:text-blue-400 font-mono tabular-nums">
-                        {teacherClassrooms.length} lớp
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClassroomInitialSubTab("submissions");
+                            setClassroomSubTabNonce((n) => n + 1);
+                            setActiveTab("classrooms");
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-blue-800 cursor-pointer"
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5" />
+                          <span>Chấm liên hoàn ({pendingSubmissions.length})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClassroomInitialSubTab("gradebook_reports");
+                            setClassroomSubTabNonce((n) => n + 1);
+                            setActiveTab("classrooms");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-amber-950 dark:text-amber-200 cursor-pointer"
+                        >
+                          <span>Sổ Điểm Số</span>
+                        </button>
                       </div>
                     </div>
-                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4">
-                      <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                        Đáp án chuẩn Cloud
+
+                    {/* Priority 3: Weekly Paperwork Automation */}
+                    <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-950/30 p-4 flex flex-col justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-xs font-extrabold text-indigo-950 dark:text-indigo-200">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Sparkles className="h-4 w-4 text-indigo-700" />
+                            <span>3. Tác Nghiệp Trong Tuần</span>
+                          </span>
+                          <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-300">
+                            {approvedBankCount} câu chuẩn
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                          Tạo giáo án CV 5512, đóng gói đề CBT &amp; lập báo cáo BGH gửi Zalo.
+                        </p>
                       </div>
-                      <div className="mt-1 text-2xl font-extrabold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
-                        {approvedBankCount} câu
-                      </div>
-                    </div>
-                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4">
-                      <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                        Phiếu hỏi mở
-                      </div>
-                      <div className="mt-1 text-2xl font-extrabold text-indigo-700 dark:text-indigo-300 font-mono tabular-nums">
-                        {openHelpTickets.length} phiếu
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStudioInitialMode("lesson_5512");
+                            setActiveTab("studio");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl bg-indigo-700 px-3 py-2 text-[11px] font-extrabold text-white hover:bg-indigo-800 cursor-pointer"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          <span>Giáo Án 5512 (30s)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStudioInitialMode("exam_bank");
+                            setActiveTab("studio");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-indigo-300 bg-white dark:bg-slate-800 px-3 py-2 text-[11px] font-bold text-indigo-900 dark:text-indigo-200 cursor-pointer"
+                        >
+                          <span>Đề 12–4–6 / CBT</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClassroomInitialSubTab("gradebook_reports");
+                            setClassroomSubTabNonce((n) => n + 1);
+                            setActiveTab("classrooms");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-3 py-2 text-[11px] font-bold text-emerald-900 dark:text-emerald-200 cursor-pointer"
+                        >
+                          <span>Báo Cáo BGH</span>
+                        </button>
                       </div>
                     </div>
                   </div>
-                </div>
-              </section>
-            )}
+                </section>
+              );
+            })()}
 
             {/* Shared 4-Pillar Ecosystem Quick Access */}
             <section className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -1374,6 +1781,9 @@ export default function App() {
               onRequireSignIn={handleGoogleSignIn}
               onNavigateToClassrooms={() => setActiveTab("classrooms")}
               onOpenHandbook={() => setShowHandbookModal(true)}
+              initialStudioMode={studioInitialMode}
+              remixedLessonPlan={remixedLessonPlan}
+              remixedExamSeed={remixedExamSeed}
             />
           )}
 
@@ -1390,6 +1800,8 @@ export default function App() {
               onRequireSignIn={handleGoogleSignIn}
               onPreviewReport={(id) => setReportIdParam(id)}
               onOpenHandbook={() => setShowHandbookModal(true)}
+              initialSubTab={classroomInitialSubTab}
+              subTabNonce={classroomSubTabNonce}
             />
           )}
 
@@ -1492,6 +1904,14 @@ export default function App() {
         initialRole={activePersona === "teacher" ? "teacher" : "student"}
         onClose={() => setShowHandbookModal(false)}
         onJumpToTab={(tab) => setActiveTab(tab)}
+      />
+
+      {/* Shared Colleague Resource Viewer (?share=<slug>) with 1-Click Remix */}
+      <SharedResourceViewerModal
+        resource={sharedResource}
+        loading={sharedLoading}
+        onClose={clearShareSlugParam}
+        onRemixToStudio={handleRemixSharedResource}
       />
     </div>
   );

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Award,
   BookCheck,
@@ -15,17 +15,23 @@ import {
   Layers,
   Link2,
   LogIn,
+  Monitor,
   Plus,
   Printer,
   RefreshCw,
   Search,
   Send,
+  Share2,
   ShieldAlert,
   Sparkles,
   Wand2,
   X,
 } from "lucide-react";
 import { MathToolbar } from "../../components/MathToolbar";
+import { ResourceShareQrModal } from "../../components/ResourceShareQrModal";
+import { LessonPlan5512Panel } from "./LessonPlan5512Panel";
+import { publishSharedResourceUseCase } from "../../application/use-cases/examAndClassroomUseCases";
+import type { LessonPlan5512, SharedResourceRecord } from "../../domain/ports";
 import { MathRenderer } from "../vinatest/MathRenderer";
 import {
   downloadExamAsWordFile,
@@ -79,6 +85,9 @@ export interface TeacherStudioPanelProps {
   onRequireSignIn: () => void;
   onNavigateToClassrooms?: () => void;
   onOpenHandbook?: () => void;
+  initialStudioMode?: "exam_bank" | "lesson_5512";
+  remixedLessonPlan?: LessonPlan5512 | null;
+  remixedExamSeed?: { title: string; questionIds: string[]; nonce: number } | null;
 }
 
 const FORMAT_LABELS: Record<ExamQuestionFormat, string> = {
@@ -212,11 +221,24 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
   onRequireSignIn,
   onNavigateToClassrooms,
   onOpenHandbook,
+  initialStudioMode,
+  remixedLessonPlan,
+  remixedExamSeed,
 }) => {
   const validSeeds = useMemo(
     () => seedQuestions.filter((q) => isValidQuestionContent(q)),
     [seedQuestions],
   );
+
+  const [studioMode, setStudioMode] = useState<"exam_bank" | "lesson_5512">(
+    initialStudioMode || "exam_bank",
+  );
+  const [cbtModeTt89, setCbtModeTt89] = useState<boolean>(false);
+  const [khoiChungPreset, setKhoiChungPreset] = useState<"none" | "khoi_5" | "khoi_9" | "khoi_12">(
+    "none",
+  );
+  const [shareModalResource, setShareModalResource] = useState<SharedResourceRecord | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
 
   const [searchKw, setSearchKw] = useState("");
   const [filterSubject, setFilterSubject] = useState<string>("all");
@@ -292,6 +314,30 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
     detail: string;
     onConfirm: () => Promise<void>;
   } | null>(null);
+
+  useEffect(() => {
+    if (initialStudioMode) {
+      setStudioMode(initialStudioMode);
+    }
+  }, [initialStudioMode]);
+
+  useEffect(() => {
+    if (remixedLessonPlan) {
+      setStudioMode("lesson_5512");
+    }
+  }, [remixedLessonPlan]);
+
+  useEffect(() => {
+    if (remixedExamSeed && remixedExamSeed.questionIds.length > 0) {
+      setStudioMode("exam_bank");
+      setExamTitle(remixedExamSeed.title);
+      setSelectedIdsForExam(remixedExamSeed.questionIds);
+      setStatusMessage({
+        type: "ok",
+        text: `Đã nhân bản "${remixedExamSeed.title}" (${remixedExamSeed.questionIds.length} câu) vào Giỏ đề của Thầy/Cô!`,
+      });
+    }
+  }, [remixedExamSeed]);
 
   const combinedWarehouse = useMemo(() => {
     const bankMap = new Map<string, CanonicalQuestionDoc>();
@@ -975,8 +1021,108 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
     });
   };
 
+  const handleShareExamMatrix = async () => {
+    if (curatedQuestionsList.length === 0) {
+      setStatusMessage({
+        type: "err",
+        text: "Vui lòng chọn ít nhất 1 câu hỏi vào Giỏ đề trước khi chia sẻ cho đồng nghiệp.",
+      });
+      return;
+    }
+    setShareBusy(true);
+    setStatusMessage(null);
+    try {
+      const created = await publishSharedResourceUseCase({
+        resourceType: "exam_matrix",
+        title: examTitle.trim() || "Đề thi chuẩn BGD Toán Khai Sáng",
+        subjectName: SUBJECT_LABELS[draft.subjectId] || "Toán học",
+        gradeLevel:
+          khoiChungPreset === "khoi_5"
+            ? "Lớp 5 (Đề chung Sở)"
+            : khoiChungPreset === "khoi_9"
+              ? "Lớp 9 (Đề chung Sở)"
+              : khoiChungPreset === "khoi_12"
+                ? "Lớp 12 (Tốt nghiệp THPT)"
+                : draft.grade || "THPT",
+        summary: `Gồm ${curatedQuestionsList.length} câu (${bgdMatrixStats.mcqCount} TN · ${bgdMatrixStats.tfCount} Đ/S · ${bgdMatrixStats.shortCount} TLN · ${assignDuration} phút)${
+          cbtModeTt89 ? " · Chế độ Thi máy tính CBT (TT 89/2026)" : ""
+        }.`,
+        payload: {
+          title: examTitle.trim() || "Đề thi Toán Khai Sáng",
+          durationMinutes: assignDuration,
+          cbtModeTt89,
+          khoiChungPreset,
+          questions: curatedQuestionsList,
+        },
+        googleDriveUrl: workspaceResultLink?.url,
+        allowRemix: true,
+      });
+      setShareModalResource(created);
+    } catch (err) {
+      setStatusMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không thể tạo link chia sẻ đề thi.",
+      });
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 pt-5">
+      {/* Studio Dual-Mode Switcher (Exam Matrix vs CV 5512 Lesson Plan) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-3">
+        <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setStudioMode("exam_bank")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-extrabold transition cursor-pointer ${
+              studioMode === "exam_bank"
+                ? "bg-blue-700 text-white shadow-xs"
+                : "text-slate-700 dark:text-slate-300 hover:text-slate-900"
+            }`}
+          >
+            <Wand2 className="h-3.5 w-3.5" />
+            <span>Xưởng Đề &amp; Kho Đáp Án (12–4–6 / CBT)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setStudioMode("lesson_5512")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-extrabold transition cursor-pointer ${
+              studioMode === "lesson_5512"
+                ? "bg-indigo-700 text-white shadow-xs"
+                : "text-slate-700 dark:text-slate-300 hover:text-slate-900"
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>Giáo Án CV 5512 (Phụ lục IV) &amp; Slide</span>
+          </button>
+        </div>
+
+        <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+          Chuẩn BGD 2025–2026 · Giáo án 5512 · Thi CBT (TT 89/2026) · Chia sẻ 1 chạm
+        </div>
+      </div>
+
+      {studioMode === "lesson_5512" ? (
+        <LessonPlan5512Panel
+          uid={uid}
+          displayName={displayName}
+          initialRemixedLesson={remixedLessonPlan}
+          onConvertSeedsToExamBasket={(convertedTitle, savedIds) => {
+            setExamTitle(convertedTitle);
+            setSelectedIdsForExam((prev) => [...savedIds, ...prev]);
+            setAssignDuration(15);
+            setStudioMode("exam_bank");
+            setShowExamPreview(true);
+            setStatusMessage({
+              type: "ok",
+              text: `Đã chuyển ${savedIds.length} câu hỏi khởi động/luyện tập từ Giáo án thành "${convertedTitle}" (15 phút)!`,
+            });
+          }}
+        />
+      ) : (
+        <>
       {/* Header Metrics + Workspace Quick Connect */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1800,6 +1946,15 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
+                  disabled={curatedQuestionsList.length === 0 || shareBusy}
+                  onClick={handleShareExamMatrix}
+                  className="inline-flex items-center gap-1 rounded-xl border border-blue-300 bg-blue-50 px-2.5 py-1.5 text-xs font-extrabold text-blue-900 hover:bg-blue-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                  <span>{shareBusy ? "Đang tạo link..." : "Chia sẻ Đề (QR Nhân bản)"}</span>
+                </button>
+                <button
+                  type="button"
                   disabled={curatedQuestionsList.length === 0}
                   onClick={() => setShowExamPreview(true)}
                   className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
@@ -1852,6 +2007,46 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
                   <CloudUpload className="h-3.5 w-3.5" />
                   <span>Phát lên Classroom</span>
                 </button>
+              </div>
+            </div>
+
+            {/* TT 89/2026 CBT & Khối 5-9-12 Đề Chung Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/50 px-3 py-2 text-xs">
+              <label className="inline-flex items-center gap-2 font-extrabold text-indigo-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cbtModeTt89}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setCbtModeTt89(checked);
+                    if (checked && !examTitle.includes("[CBT TT89]")) {
+                      setExamTitle((prev) => `${prev} [CBT TT89]`);
+                    }
+                  }}
+                  className="accent-indigo-700"
+                />
+                <Monitor className="h-3.5 w-3.5 text-indigo-700" />
+                <span>Chế độ Thi Máy Tính (CBT · Thông tư 89/2026)</span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold text-slate-600">Khung đề chung Sở:</span>
+                <select
+                  value={khoiChungPreset}
+                  onChange={(e) => {
+                    const next = e.target.value as "none" | "khoi_5" | "khoi_9" | "khoi_12";
+                    setKhoiChungPreset(next);
+                    if (next === "khoi_5") setAssignDuration(40);
+                    if (next === "khoi_9") setAssignDuration(60);
+                    if (next === "khoi_12") setAssignDuration(90);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold"
+                >
+                  <option value="none">Đề kiểm tra linh hoạt</option>
+                  <option value="khoi_5">Đề chung Khối 5 (TT 89/2026 · 40p)</option>
+                  <option value="khoi_9">Đề chung Khối 9 (Tuyển sinh 10 · 60p)</option>
+                  <option value="khoi_12">Đề chung Khối 12 (12–4–6 · 90p)</option>
+                </select>
               </div>
             </div>
 
@@ -2505,6 +2700,14 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
           </div>
         </div>
       )}
+        </>
+      )}
+
+      <ResourceShareQrModal
+        open={Boolean(shareModalResource)}
+        resource={shareModalResource}
+        onClose={() => setShareModalResource(null)}
+      />
     </div>
   );
 };

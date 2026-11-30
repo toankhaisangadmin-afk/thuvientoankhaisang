@@ -27,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { LiveWorkspaceClassroomHub } from "../../components/LiveWorkspaceClassroomHub";
+import { AdminReportAndDigitalGradebookPanel } from "./AdminReportAndDigitalGradebookPanel";
 import { MathToolbar } from "../../components/MathToolbar";
 import { MathRenderer } from "../vinatest/MathRenderer";
 import type {
@@ -84,12 +85,15 @@ import {
   listGoogleClassroomSubmissions,
   loadGoogleClassroomSyncMap,
   pushGradeToGoogleClassroom,
-  saveGoogleClassroomSyncMap,
   type GoogleClassroomCourse,
   type GoogleClassroomCourseWorkItem,
   type GoogleClassroomStudent,
   type GoogleClassroomSyncMap,
 } from "../../services/googleWorkspace";
+import {
+  loadCrossDeviceSyncMapUseCase,
+  saveCrossDeviceSyncMapUseCase,
+} from "../../application/use-cases/examAndClassroomUseCases";
 
 export interface ClassroomEcosystemPanelProps {
   uid: string | null;
@@ -103,6 +107,14 @@ export interface ClassroomEcosystemPanelProps {
   onRequireSignIn: () => void;
   onPreviewReport: (reportId: string) => void;
   onOpenHandbook?: () => void;
+  initialSubTab?:
+    | "assignments"
+    | "roster"
+    | "submissions"
+    | "discussions"
+    | "live_workspace"
+    | "gradebook_reports";
+  subTabNonce?: number;
 }
 
 function calcTrueFalsePoints(correctCount: number): number {
@@ -129,14 +141,27 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
   onRequireSignIn,
   onPreviewReport,
   onOpenHandbook,
+  initialSubTab,
+  subTabNonce,
 }) => {
   const [filterYear, setFilterYear] = useState<string>("all");
   const [filterSemester, setFilterSemester] = useState<string>("all");
   const [selectedClassId, setSelectedClassId] = useState<string>("");
   const [selectedClassroomObj, setSelectedClassroomObj] = useState<ClassroomDoc | null>(null);
   const [subTab, setSubTab] = useState<
-    "assignments" | "roster" | "submissions" | "discussions" | "live_workspace"
-  >("assignments");
+    | "assignments"
+    | "roster"
+    | "submissions"
+    | "discussions"
+    | "live_workspace"
+    | "gradebook_reports"
+  >(initialSubTab || "assignments");
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab, subTabNonce]);
 
   // Classroom Live Subcollections
   const [roster, setRoster] = useState<ClassRosterMemberDoc[]>([]);
@@ -215,10 +240,20 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
 
   const [banner, setBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  // Google Classroom Integration (Gói B)
+  // Google Classroom Integration (Gói B — hydrated cross-device from Edge D1)
   const [gcSyncMap, setGcSyncMap] = useState<GoogleClassroomSyncMap>(() =>
     loadGoogleClassroomSyncMap(),
   );
+  useEffect(() => {
+    if (!uid) return;
+    let active = true;
+    void loadCrossDeviceSyncMapUseCase().then((merged) => {
+      if (active) setGcSyncMap(merged);
+    });
+    return () => {
+      active = false;
+    };
+  }, [uid]);
   const [gcBusy, setGcBusy] = useState(false);
   const [showGcImportModal, setShowGcImportModal] = useState(false);
   const [gcCoursesList, setGcCoursesList] = useState<GoogleClassroomCourse[]>([]);
@@ -1086,7 +1121,7 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
             email: st.emailAddress,
           };
         }
-        saveGoogleClassroomSyncMap(nextMap);
+        void saveCrossDeviceSyncMapUseCase(nextMap);
         setGcSyncMap(nextMap);
         setSelectedClassId(localClsId);
         setShowGcImportModal(false);
@@ -1812,6 +1847,9 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
                   { id: "roster", label: `Danh sách & Phụ huynh (${roster.length})` },
                   { id: "discussions", label: `Trao đổi 2 chiều (${discussions.length})` },
                   { id: "live_workspace", label: "Lớp Live & Workspace" },
+                  ...(isClassTeacher
+                    ? [{ id: "gradebook_reports", label: "Sổ Điểm Số & Báo Cáo BGH" }]
+                    : []),
                 ].map((t) => (
                   <button
                     key={t.id}
@@ -2544,6 +2582,20 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
                         }
                       : undefined
                   }
+                />
+              )}
+
+              {/* SUBTAB 6: DIGITAL GRADEBOOK (TT22/TT27/TT70/TT89) & ADMIN REPORTS */}
+              {subTab === "gradebook_reports" && isClassTeacher && (
+                <AdminReportAndDigitalGradebookPanel
+                  classroomId={activeClassId}
+                  classroomName={activeClassSummary.name}
+                  academicYear={activeClassSummary.academicYear}
+                  semester={activeClassSummary.semester}
+                  teacherName={displayName}
+                  roster={roster}
+                  submissions={classSubmissions}
+                  linkedGcCourseId={activeLinkedGcCourse?.courseId}
                 />
               )}
             </div>

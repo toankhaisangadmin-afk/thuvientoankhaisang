@@ -327,3 +327,72 @@ CREATE TABLE IF NOT EXISTS ai_response_cache (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   last_hit_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+-- 12. Cross-Device External Class & Google Workspace Sync Map (per Teacher UID)
+CREATE TABLE IF NOT EXISTS external_class_links (
+  teacher_uid TEXT PRIMARY KEY,
+  sync_map_json TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- 13. Idempotent Offline Exam Submissions Sync Queue
+CREATE TABLE IF NOT EXISTS offline_submissions (
+  idempotency_key TEXT PRIMARY KEY,
+  user_uid TEXT NOT NULL,
+  exam_id TEXT NOT NULL,
+  exam_title TEXT NOT NULL,
+  score10 REAL NOT NULL,
+  total_questions INTEGER NOT NULL DEFAULT 0,
+  answers_json TEXT NOT NULL DEFAULT '{}',
+  completed_at TEXT NOT NULL,
+  synced_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_offline_sub_user ON offline_submissions(user_uid, completed_at);
+
+-- 14. Teacher Lesson Plans (CV 5512 Phu Luc IV) & Edge Sharing
+CREATE TABLE IF NOT EXISTS lesson_plans (
+  id TEXT PRIMARY KEY,
+  author_uid TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT 'tks-national',
+  subject_name TEXT NOT NULL,
+  grade_level TEXT NOT NULL,
+  textbook_series TEXT NOT NULL,
+  lesson_title TEXT NOT NULL,
+  duration_periods INTEGER NOT NULL DEFAULT 2,
+  objectives_json TEXT NOT NULL DEFAULT '{}',
+  equipment_text TEXT NOT NULL DEFAULT '',
+  activities_json TEXT NOT NULL DEFAULT '{}',
+  homework_text TEXT NOT NULL DEFAULT '',
+  quick_quiz_seeds_json TEXT NOT NULL DEFAULT '[]',
+  google_doc_url TEXT,
+  google_slides_url TEXT,
+  share_slug TEXT UNIQUE,
+  is_shared INTEGER NOT NULL DEFAULT 0,
+  remix_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_lesson_plans_author ON lesson_plans(author_uid, updated_at);
+
+-- 15. Viral Colleague & Student Shared Resources (1-Click Remix Link + QR)
+CREATE TABLE IF NOT EXISTS shared_resources (
+  id TEXT PRIMARY KEY,
+  share_slug TEXT NOT NULL UNIQUE,
+  resource_type TEXT NOT NULL CHECK (resource_type IN ('lesson_plan', 'exam_matrix', 'material')),
+  author_uid TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  title TEXT NOT NULL,
+  subject_name TEXT NOT NULL,
+  grade_level TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  google_drive_url TEXT,
+  allow_remix INTEGER NOT NULL DEFAULT 1,
+  view_count INTEGER NOT NULL DEFAULT 0,
+  remix_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_shared_resources_slug ON shared_resources(share_slug);
+
+

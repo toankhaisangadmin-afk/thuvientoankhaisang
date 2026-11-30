@@ -428,6 +428,298 @@ export default {
       return jsonResponse({ reply, cached: false, model: modelName }, 200, cors);
     }
 
+    // 8. Cross-Device Workspace Sync Map (per authenticated teacher UID)
+    if (pathname === "/api/cf/workspace/sync-map") {
+      if (!user) return jsonResponse({ error: "Yêu cầu đăng nhập." }, 401, cors);
+      if (request.method === "GET") {
+        const row = await env.DB.prepare(
+          "SELECT sync_map_json FROM external_class_links WHERE teacher_uid = ?",
+        )
+          .bind(user.uid)
+          .first<{ sync_map_json: string }>();
+        const syncMap = row?.sync_map_json
+          ? JSON.parse(row.sync_map_json)
+          : { classroomToCourse: {}, studentToGoogleUser: {}, assignmentToCourseWork: {} };
+        return jsonResponse({ ok: true, syncMap }, 200, cors);
+      }
+      if (request.method === "PUT") {
+        const body = (await request.json()) as { syncMap?: Record<string, unknown> };
+        const serialized = JSON.stringify(body?.syncMap || {}).slice(0, 250000);
+        await env.DB.prepare(
+          `INSERT INTO external_class_links (teacher_uid, sync_map_json, updated_at)
+           VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+           ON CONFLICT(teacher_uid) DO UPDATE SET sync_map_json = excluded.sync_map_json, updated_at = excluded.updated_at`,
+        )
+          .bind(user.uid, serialized)
+          .run();
+        return jsonResponse({ ok: true }, 200, cors);
+      }
+    }
+
+    // 9. Idempotent Offline Submission Outbox Sync
+    if (request.method === "POST" && pathname === "/api/cf/submissions/sync") {
+      if (!user) return jsonResponse({ error: "Yêu cầu đăng nhập." }, 401, cors);
+      const body = (await request.json()) as {
+        idempotencyKey?: string;
+        examId?: string;
+        examTitle?: string;
+        score10?: number;
+        totalQuestions?: number;
+        completedAt?: string;
+        answers?: Record<string, string>;
+      };
+      const idempotencyKey = String(body.idempotencyKey || "").trim().slice(0, 140);
+      const examId = String(body.examId || "").trim().slice(0, 140);
+      if (!idempotencyKey || !examId) {
+        return jsonResponse({ error: "Thiếu idempotencyKey hoặc examId." }, 400, cors);
+      }
+      const syncedAt = new Date().toISOString();
+      const clampedScore = Math.max(0, Math.min(10, Number(body.score10 || 0)));
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO offline_submissions
+         (idempotency_key, user_uid, exam_id, exam_title, score10, total_questions, answers_json, completed_at, synced_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          idempotencyKey,
+          user.uid,
+          examId,
+          String(body.examTitle || "Bài thi Toán Khai Sáng").slice(0, 240),
+          clampedScore,
+          Math.max(0, Number(body.totalQuestions || 0)),
+          JSON.stringify(body.answers || {}).slice(0, 100000),
+          String(body.completedAt || syncedAt),
+          syncedAt,
+        )
+        .run();
+      return jsonResponse({ ok: true, syncedAt }, 200, cors);
+    }
+
+    // 10. Teacher Lesson Plans CV 5512 (D1)
+    if (pathname === "/api/cf/lesson-plans" && request.method === "GET") {
+      if (!user) return jsonResponse({ error: "Yêu cầu đăng nhập." }, 401, cors);
+      const rows = await env.DB.prepare(
+        "SELECT * FROM lesson_plans WHERE author_uid = ? ORDER BY updated_at DESC LIMIT 50",
+      )
+        .bind(user.uid)
+        .all<Record<string, unknown>>();
+      const lessonPlans = rows.results.map((r) => ({
+        id: r.id,
+        authorUid: r.author_uid,
+        authorName: r.author_name,
+        subjectName: r.subject_name,
+        gradeLevel: r.grade_level,
+        textbookSeries: r.textbook_series,
+        lessonTitle: r.lesson_title,
+        durationPeriods: r.duration_periods,
+        objectives: JSON.parse(String(r.objectives_json || "{}")),
+        equipment: r.equipment_text,
+        activities: JSON.parse(String(r.activities_json || "{}")),
+        homework: r.homework_text,
+        quickQuizSeeds: JSON.parse(String(r.quick_quiz_seeds_json || "[]")),
+        googleDocUrl: r.google_doc_url || undefined,
+        googleSlidesUrl: r.google_slides_url || undefined,
+        shareSlug: r.share_slug || undefined,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+      return jsonResponse({ ok: true, lessonPlans }, 200, cors);
+    }
+
+    if (pathname === "/api/cf/lesson-plans" && request.method === "POST") {
+      if (!user) return jsonResponse({ error: "Yêu cầu đăng nhập." }, 401, cors);
+      const body = (await request.json()) as Record<string, unknown>;
+      const id = String(body.id || `lp-${crypto.randomUUID().slice(0, 10)}`);
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO lesson_plans (id, author_uid, author_name, subject_name, grade_level, textbook_series, lesson_title, duration_periods, objectives_json, equipment_text, activities_json, homework_text, quick_quiz_seeds_json, google_doc_url, google_slides_url, share_slug, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           subject_name = excluded.subject_name,
+           grade_level = excluded.grade_level,
+           textbook_series = excluded.textbook_series,
+           lesson_title = excluded.lesson_title,
+           duration_periods = excluded.duration_periods,
+           objectives_json = excluded.objectives_json,
+           equipment_text = excluded.equipment_text,
+           activities_json = excluded.activities_json,
+           homework_text = excluded.homework_text,
+           quick_quiz_seeds_json = excluded.quick_quiz_seeds_json,
+           google_doc_url = excluded.google_doc_url,
+           google_slides_url = excluded.google_slides_url,
+           share_slug = excluded.share_slug,
+           updated_at = excluded.updated_at
+         WHERE lesson_plans.author_uid = excluded.author_uid`,
+      )
+        .bind(
+          id,
+          user.uid,
+          String(body.authorName || user.name),
+          String(body.subjectName || "Toán học"),
+          String(body.gradeLevel || "Lớp 12"),
+          String(body.textbookSeries || "Kết nối tri thức"),
+          String(body.lessonTitle || "Giáo án CV 5512"),
+          Number(body.durationPeriods || 2),
+          JSON.stringify(body.objectives || {}),
+          String(body.equipment || ""),
+          JSON.stringify(body.activities || {}),
+          String(body.homework || ""),
+          JSON.stringify(body.quickQuizSeeds || []),
+          body.googleDocUrl ? String(body.googleDocUrl) : null,
+          body.googleSlidesUrl ? String(body.googleSlidesUrl) : null,
+          body.shareSlug ? String(body.shareSlug) : null,
+          String(body.createdAt || now),
+          now,
+        )
+        .run();
+      return jsonResponse({ ok: true, lessonPlan: { ...body, id, authorUid: user.uid, updatedAt: now } }, 201, cors);
+    }
+
+    if (request.method === "DELETE" && pathname.startsWith("/api/cf/lesson-plans/")) {
+      if (!user) return jsonResponse({ error: "Yêu cầu đăng nhập." }, 401, cors);
+      const id = decodeURIComponent(pathname.replace("/api/cf/lesson-plans/", ""));
+      await env.DB.prepare("DELETE FROM lesson_plans WHERE id = ? AND author_uid = ?")
+        .bind(id, user.uid)
+        .run();
+      return jsonResponse({ ok: true }, 200, cors);
+    }
+
+    // 11. Viral Colleague & Student Shared Resources (1-Click Remix Link + QR)
+    if (pathname === "/api/cf/share" && request.method === "POST") {
+      if (!user) return jsonResponse({ error: "Yêu cầu đăng nhập." }, 401, cors);
+      const body = (await request.json()) as Record<string, unknown>;
+      const resourceType =
+        body.resourceType === "exam_matrix" || body.resourceType === "material"
+          ? body.resourceType
+          : "lesson_plan";
+      const shareSlug =
+        String(body.shareSlug || "").trim() || `tks-${crypto.randomUUID().slice(0, 8)}`;
+      const id = `sr-${crypto.randomUUID().slice(0, 10)}`;
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO shared_resources (id, share_slug, resource_type, author_uid, author_name, title, subject_name, grade_level, summary, payload_json, google_drive_url, allow_remix, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(share_slug) DO UPDATE SET
+           title = excluded.title,
+           summary = excluded.summary,
+           payload_json = excluded.payload_json,
+           google_drive_url = excluded.google_drive_url
+         WHERE shared_resources.author_uid = excluded.author_uid`,
+      )
+        .bind(
+          id,
+          shareSlug,
+          resourceType,
+          user.uid,
+          String(body.authorName || user.name),
+          String(body.title || "Học liệu Toán Khai Sáng"),
+          String(body.subjectName || "Toán học"),
+          String(body.gradeLevel || "Lớp 12"),
+          String(body.summary || ""),
+          JSON.stringify(body.payload || {}),
+          body.googleDriveUrl ? String(body.googleDriveUrl) : null,
+          body.allowRemix === false ? 0 : 1,
+          now,
+        )
+        .run();
+      return jsonResponse(
+        {
+          ok: true,
+          resource: {
+            id,
+            shareSlug,
+            resourceType,
+            authorUid: user.uid,
+            authorName: String(body.authorName || user.name),
+            title: String(body.title || "Học liệu Toán Khai Sáng"),
+            subjectName: String(body.subjectName || "Toán học"),
+            gradeLevel: String(body.gradeLevel || "Lớp 12"),
+            summary: String(body.summary || ""),
+            payload: body.payload || {},
+            googleDriveUrl: body.googleDriveUrl ? String(body.googleDriveUrl) : undefined,
+            allowRemix: body.allowRemix !== false,
+            viewCount: 0,
+            remixCount: 0,
+            createdAt: now,
+          },
+        },
+        201,
+        cors,
+      );
+    }
+
+    if (request.method === "GET" && pathname.match(/^\/api\/cf\/share\/[^/]+$/)) {
+      const slug = decodeURIComponent(pathname.replace("/api/cf/share/", ""));
+      await env.DB.prepare("UPDATE shared_resources SET view_count = view_count + 1 WHERE share_slug = ?")
+        .bind(slug)
+        .run();
+      const row = await env.DB.prepare("SELECT * FROM shared_resources WHERE share_slug = ?")
+        .bind(slug)
+        .first<Record<string, unknown>>();
+      if (!row) return jsonResponse({ error: "Không tìm thấy tài nguyên chia sẻ." }, 404, cors);
+      return jsonResponse(
+        {
+          ok: true,
+          resource: {
+            id: row.id,
+            shareSlug: row.share_slug,
+            resourceType: row.resource_type,
+            authorUid: row.author_uid,
+            authorName: row.author_name,
+            title: row.title,
+            subjectName: row.subject_name,
+            gradeLevel: row.grade_level,
+            summary: row.summary,
+            payload: JSON.parse(String(row.payload_json || "{}")),
+            googleDriveUrl: row.google_drive_url || undefined,
+            allowRemix: Boolean(row.allow_remix),
+            viewCount: Number(row.view_count || 0),
+            remixCount: Number(row.remix_count || 0),
+            createdAt: row.created_at,
+          },
+        },
+        200,
+        cors,
+      );
+    }
+
+    if (request.method === "POST" && pathname.match(/^\/api\/cf\/share\/[^/]+\/remix$/)) {
+      const slug = decodeURIComponent(pathname.split("/")[4]);
+      await env.DB.prepare(
+        "UPDATE shared_resources SET remix_count = remix_count + 1 WHERE share_slug = ? AND allow_remix = 1",
+      )
+        .bind(slug)
+        .run();
+      const row = await env.DB.prepare("SELECT * FROM shared_resources WHERE share_slug = ?")
+        .bind(slug)
+        .first<Record<string, unknown>>();
+      if (!row) return jsonResponse({ error: "Không tìm thấy tài nguyên chia sẻ." }, 404, cors);
+      return jsonResponse(
+        {
+          ok: true,
+          resource: {
+            id: row.id,
+            shareSlug: row.share_slug,
+            resourceType: row.resource_type,
+            authorUid: row.author_uid,
+            authorName: row.author_name,
+            title: row.title,
+            subjectName: row.subject_name,
+            gradeLevel: row.grade_level,
+            summary: row.summary,
+            payload: JSON.parse(String(row.payload_json || "{}")),
+            googleDriveUrl: row.google_drive_url || undefined,
+            allowRemix: Boolean(row.allow_remix),
+            viewCount: Number(row.view_count || 0),
+            remixCount: Number(row.remix_count || 0),
+            createdAt: row.created_at,
+          },
+        },
+        200,
+        cors,
+      );
+    }
+
     return jsonResponse({ error: "Edge endpoint not found" }, 404, cors);
   },
 };

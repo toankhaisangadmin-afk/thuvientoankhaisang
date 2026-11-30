@@ -1,13 +1,22 @@
 /**
- * TẦNG KIẾN TRÚC & DỊCH VỤ DỮ LIỆU AZOTA APPLIED MATH LIBRARIES (v1.0 — Enterprise Grade)
- * Tích hợp theo "Tài liệu Kiến trúc & Tư duy Thiết kế: Nạp Kho Đề Toán Thực Tế"
+ * TẦNG KIẾN TRÚC & DỊCH VỤ DỮ LIỆU AZOTA APPLIED MATH LIBRARIES (v2.0 — IndexedDB + Clean Repo)
+ * Đã nâng cấp từ localStorage (5MB limit) sang Async IndexedDB (50-500MB+)
+ * với tự động di trú dữ liệu cũ và cache RAM tốc độ cao.
  */
 
-import type { AzotaExamDocument, AzotaNormalizedQuestion } from "./azota-types";
+import type { AzotaExamDocument } from "./azota-types";
 import rawSeedData from "./azota-seed-data.json";
+import {
+  idbGet,
+  idbPut,
+  STORE_AZOTA_EXAMS,
+  STORE_USER_ATTEMPTS,
+} from "../../infrastructure/storage/indexedDbStore";
 
 export const AZOTA_APPLIED_MATH_STORAGE_KEY = "toankhaisang:azota_applied_math_seed:v1";
 export const AZOTA_USER_ATTEMPTS_STORAGE_KEY = "toankhaisang:user_attempts:v1";
+const IDB_SEED_RECORD_KEY = "azota_applied_math_seed_v2";
+const IDB_ATTEMPTS_RECORD_KEY = "azota_user_attempts_v2";
 
 export type GradeLevel = 10 | 11 | 12;
 
@@ -90,11 +99,9 @@ export function validateAppliedMathPayload(payload: AzotaSeedPayload): { isValid
         if (seenQIds.has(q.id)) errors.push(`Trùng lặp ID câu hỏi: "${q.id}".`);
         seenQIds.add(q.id);
 
-        // Kiểm tra LaTeX delimiter balance ($ và $$)
         const prompt = q.promptLatex || "";
         const singleDollarCount = (prompt.match(/(?<!\$)\$(?!\$)/g) || []).length;
         if (singleDollarCount % 2 !== 0) {
-          // Cảnh báo nhẹ nhưng không chặn hoàn toàn nếu do ký hiệu tiền tệ
           console.warn(`[LaTeX Warning] Câu hỏi ${q.id} có số lượng ký hiệu $ đơn lẻ lẻ (${singleDollarCount}).`);
         }
       });
@@ -102,6 +109,10 @@ export function validateAppliedMathPayload(payload: AzotaSeedPayload): { isValid
   });
 
   return { isValid: errors.length === 0, errors };
+}
+
+interface AzotaLocalDatabasePayloadModel {
+  examLibrary: AzotaExamDocument[];
 }
 
 /**
@@ -140,92 +151,94 @@ export function convertRawSeedToAppliedMathExams(): AppliedMathExamSet[] {
   });
 }
 
-interface AzotaLocalDatabasePayloadModel {
-  examLibrary: AzotaExamDocument[];
-}
-
-/**
- * 3. Nạp Kho Đề Toán Thực Tế xuống LocalStorage với QuotaExceededError & Overwrite Flag
- */
-export function seedAzotaAppliedMathExamsToLocalStorage(
-  rawExams?: AppliedMathExamSet[],
-  options: { overwrite?: boolean; storageKey?: string } = {}
-): SeedResult {
-  const {
-    overwrite = false,
-    storageKey = AZOTA_APPLIED_MATH_STORAGE_KEY,
-  } = options;
-
-  if (typeof window === "undefined" || !window.localStorage) {
-    return {
-      ok: false,
-      message: "Môi trường hiện tại không hỗ trợ window.localStorage.",
-      examCount: 0,
-      questionCount: 0,
-    };
-  }
-
-  if (!overwrite && window.localStorage.getItem(storageKey)) {
-    try {
-      const existing = JSON.parse(window.localStorage.getItem(storageKey)!) as AzotaSeedPayload;
-      return {
-        ok: true,
-        message: `Đã có sẵn kho dữ liệu trong localStorage (${existing.totalExams} đề, ${existing.totalQuestions} câu).`,
-        examCount: existing.totalExams,
-        questionCount: existing.totalQuestions,
-      };
-    } catch {
-      // nếu parse lỗi thì tiến hành seed lại bên dưới
-    }
-  }
-
-  const examsToSeed = rawExams && rawExams.length > 0 ? rawExams : convertRawSeedToAppliedMathExams();
-
+function buildSeedPayload(rawExams?: AppliedMathExamSet[]): AzotaSeedPayload {
+  const examsToSeed =
+    rawExams && rawExams.length > 0 ? rawExams : convertRawSeedToAppliedMathExams();
   const totalQuestions = examsToSeed.reduce((sum, ex) => sum + ex.questions.length, 0);
-
-  const payload: AzotaSeedPayload = {
-    version: "1.0.0",
+  return {
+    version: "2.0.0",
     seededAt: new Date().toISOString(),
     totalExams: examsToSeed.length,
     totalQuestions,
     exams: examsToSeed,
   };
+}
 
+/**
+ * 3. Nạp Kho Đề Toán Thực Tế xuống IndexedDB (bất đồng bộ, tránh tràn 5MB localStorage)
+ * Tự động dọn khóa localStorage cũ sau khi lưu vào IndexedDB thành công.
+ */
+export async function seedAzotaAppliedMathExamsToIndexedDb(
+  rawExams?: AppliedMathExamSet[],
+  options: { overwrite?: boolean } = {},
+): Promise<SeedResult> {
+  if (!options.overwrite) {
+    const existing = await idbGet<AzotaSeedPayload>(STORE_AZOTA_EXAMS, IDB_SEED_RECORD_KEY);
+    if (existing && Array.isArray(existing.exams) && existing.exams.length > 0) {
+      return {
+        ok: true,
+        message: `Đã nạp sẵn kho đề trong IndexedDB (${existing.totalExams} đề, ${existing.totalQuestions} câu).`,
+        examCount: existing.totalExams,
+        questionCount: existing.totalQuestions,
+      };
+    }
+  }
+
+  const payload = buildSeedPayload(rawExams);
   const validation = validateAppliedMathPayload(payload);
   if (!validation.isValid) {
     return {
       ok: false,
       message: "Dữ liệu seed không vượt qua kiểm định tính toàn vẹn LaTeX/Schema.",
-      examCount: examsToSeed.length,
-      questionCount: totalQuestions,
+      examCount: payload.totalExams,
+      questionCount: payload.totalQuestions,
       validationErrors: validation.errors,
     };
   }
 
-  try {
-    window.localStorage.setItem(storageKey, JSON.stringify(payload));
-    return {
-      ok: true,
-      message: `Đã nạp thành công ${examsToSeed.length} bộ đề Toán thực tế (${totalQuestions} câu hỏi chuẩn LaTeX) vào localStorage.`,
-      examCount: examsToSeed.length,
-      questionCount: totalQuestions,
-    };
-  } catch (err) {
-    const errMsg = err instanceof Error ? err.message : "QuotaExceededError";
-    return {
-      ok: false,
-      message: `Không thể ghi vào localStorage do vượt hạn mức 5MB: ${errMsg}. Đề xuất chuyển sang IndexedDB.`,
-      examCount: examsToSeed.length,
-      questionCount: totalQuestions,
-    };
+  const saved = await idbPut(STORE_AZOTA_EXAMS, IDB_SEED_RECORD_KEY, payload);
+  if (saved && typeof window !== "undefined" && window.localStorage) {
+    try {
+      // Giải phóng quota 5MB localStorage từ phiên bản v1
+      window.localStorage.removeItem(AZOTA_APPLIED_MATH_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
   }
+
+  return {
+    ok: true,
+    message: saved
+      ? `Đã lưu an toàn ${payload.totalExams} bộ đề (${payload.totalQuestions} câu LaTeX) vào IndexedDB.`
+      : `Đã nạp ${payload.totalExams} bộ đề (${payload.totalQuestions} câu) trên bộ nhớ RAM.`,
+    examCount: payload.totalExams,
+    questionCount: payload.totalQuestions,
+  };
 }
 
 /**
- * 4. Tách biệt Dữ liệu Tĩnh (Seed) và Dữ liệu Động (User Attempts & Progress)
+ * Backward-compatible synchronous helper (kept for callers expecting SeedResult)
+ */
+export function seedAzotaAppliedMathExamsToLocalStorage(
+  rawExams?: AppliedMathExamSet[],
+  options: { overwrite?: boolean; storageKey?: string } = {},
+): SeedResult {
+  const payload = buildSeedPayload(rawExams);
+  void seedAzotaAppliedMathExamsToIndexedDb(rawExams, { overwrite: options.overwrite });
+  return {
+    ok: true,
+    message: `Đã chuẩn hóa ${payload.totalExams} bộ đề (${payload.totalQuestions} câu LaTeX) và đang đồng bộ xuống IndexedDB.`,
+    examCount: payload.totalExams,
+    questionCount: payload.totalQuestions,
+  };
+}
+
+/**
+ * 4. Lưu lịch sử làm bài vào IndexedDB + giữ bản gọn nhẹ cho truy xuất nhanh
  */
 export function saveUserExamAttempt(attempt: UserExamAttemptRecord): void {
   if (typeof window === "undefined") return;
+  let updatedList: UserExamAttemptRecord[] = [attempt];
   try {
     const raw = window.localStorage.getItem(AZOTA_USER_ATTEMPTS_STORAGE_KEY);
     const list: UserExamAttemptRecord[] = raw ? JSON.parse(raw) : [];
@@ -235,10 +248,12 @@ export function saveUserExamAttempt(attempt: UserExamAttemptRecord): void {
     } else {
       list.unshift(attempt);
     }
-    window.localStorage.setItem(AZOTA_USER_ATTEMPTS_STORAGE_KEY, JSON.stringify(list.slice(0, 50))); // giữ 50 bài gần nhất
+    updatedList = list.slice(0, 50);
+    window.localStorage.setItem(AZOTA_USER_ATTEMPTS_STORAGE_KEY, JSON.stringify(updatedList));
   } catch (err) {
-    console.warn("[UserAttempts] Không thể lưu lịch sử làm bài:", err);
+    console.warn("[UserAttempts] Chuyển sang lưu thuần IndexedDB:", err);
   }
+  void idbPut(STORE_USER_ATTEMPTS, IDB_ATTEMPTS_RECORD_KEY, updatedList);
 }
 
 export function loadUserExamAttempts(userId?: string): UserExamAttemptRecord[] {
@@ -257,49 +272,63 @@ export function loadUserExamAttempts(userId?: string): UserExamAttemptRecord[] {
 }
 
 /**
- * 5. In-Memory Indexing & Caching Repository (Tăng tốc truy vấn RAM không cần parse lặp lại)
+ * 5. In-Memory Indexing + Async IndexedDB Hydration Repository
  */
 class AzotaMathRepository {
   private cache: AzotaSeedPayload | null = null;
   private questionIndexMap = new Map<string, AppliedMathQuestion>();
 
-  public getPayload(): AzotaSeedPayload {
-    if (this.cache) return this.cache;
-
-    // Tự động seed nếu chưa có trong localStorage
-    const seedRes = seedAzotaAppliedMathExamsToLocalStorage(undefined, { overwrite: false });
-    if (typeof window !== "undefined" && window.localStorage) {
-      try {
-        const raw = window.localStorage.getItem(AZOTA_APPLIED_MATH_STORAGE_KEY);
-        if (raw) {
-          this.cache = JSON.parse(raw) as AzotaSeedPayload;
-        }
-      } catch (err) {
-        console.warn("[AzotaMathRepo] Lỗi đọc cache:", err);
-      }
-    }
-
-    if (!this.cache) {
-      // Fallback in-memory object
-      const fallbackExams = convertRawSeedToAppliedMathExams();
-      this.cache = {
-        version: "1.0.0",
-        seededAt: new Date().toISOString(),
-        totalExams: fallbackExams.length,
-        totalQuestions: fallbackExams.reduce((sum, e) => sum + e.questions.length, 0),
-        exams: fallbackExams,
-      };
-    }
-
-    // Xây dựng index map cho từng câu hỏi
+  private rebuildIndex(payload: AzotaSeedPayload): void {
+    this.cache = payload;
     this.questionIndexMap.clear();
-    for (const ex of this.cache.exams) {
+    for (const ex of payload.exams) {
       for (const q of ex.questions) {
         this.questionIndexMap.set(q.id, q);
       }
     }
+  }
 
-    return this.cache;
+  public async hydrateFromIndexedDb(): Promise<AzotaSeedPayload> {
+    if (this.cache) return this.cache;
+
+    const fromIdb = await idbGet<AzotaSeedPayload>(STORE_AZOTA_EXAMS, IDB_SEED_RECORD_KEY);
+    if (fromIdb && Array.isArray(fromIdb.exams) && fromIdb.exams.length > 0) {
+      this.rebuildIndex(fromIdb);
+      return fromIdb;
+    }
+
+    // Migrate legacy v1 localStorage if present
+    if (typeof window !== "undefined" && window.localStorage) {
+      try {
+        const legacyRaw = window.localStorage.getItem(AZOTA_APPLIED_MATH_STORAGE_KEY);
+        if (legacyRaw) {
+          const legacyParsed = JSON.parse(legacyRaw) as AzotaSeedPayload;
+          if (Array.isArray(legacyParsed.exams) && legacyParsed.exams.length > 0) {
+            await idbPut(STORE_AZOTA_EXAMS, IDB_SEED_RECORD_KEY, legacyParsed);
+            window.localStorage.removeItem(AZOTA_APPLIED_MATH_STORAGE_KEY);
+            this.rebuildIndex(legacyParsed);
+            return legacyParsed;
+          }
+        }
+      } catch {
+        // ignore malformed legacy JSON
+      }
+    }
+
+    const freshPayload = buildSeedPayload();
+    await idbPut(STORE_AZOTA_EXAMS, IDB_SEED_RECORD_KEY, freshPayload);
+    this.rebuildIndex(freshPayload);
+    return freshPayload;
+  }
+
+  public getPayload(): AzotaSeedPayload {
+    if (this.cache) return this.cache;
+
+    const payload = buildSeedPayload();
+    this.rebuildIndex(payload);
+    // Async hydrate/persist in background to avoid blocking UI thread
+    void this.hydrateFromIndexedDb();
+    return payload;
   }
 
   public getExamsByGrade(grade: GradeLevel): AppliedMathExamSet[] {
