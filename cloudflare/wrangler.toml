@@ -1,0 +1,36 @@
+# ==============================================================================
+# TOÁN KHAI SÁNG — CLOUDFLARE WORKER, D1, KV & R2 DEPLOYMENT CONFIG
+# ==============================================================================
+# Run from project root after installing wrangler:
+#   npx wrangler d1 create toankhaisang-db
+#   npx wrangler kv namespace create CACHE_KV
+#   npx wrangler r2 bucket create toankhaisang-media
+#   npx wrangler d1 execute toankhaisang-db --file=cloudflare/d1/schema.sql
+#   node scripts/cloudflare-migrate.mjs
+#   npx wrangler secret put GEMINI_API_KEY
+#   npx wrangler secret put PAYMENT_WEBHOOK_SECRET
+#   npx wrangler secret put EMBED_SIGNING_SECRET
+#   npx wrangler deploy --config cloudflare/wrangler.toml
+
+name = "thuvientoankhaisang"
+main = "../workers/src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+GOOGLE_FIREBASE_PROJECT_ID = "ai-studio-tonkhaisngutrngk-4fb58044-d2db-45de-afa2-ff3af1b8da0f"
+ALLOWED_ORIGINS = "https://toankhaisang.app,https://thuvientoankhaisang.toankhaisangadmin.workers.dev"
+R2_PUBLIC_BASE_URL = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "toankhaisang-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+[[kv_namespaces]]
+binding = "CACHE_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+[[r2_buckets]]
+binding = "MEDIA_R2"
+bucket_name = "toankhaisang-media"

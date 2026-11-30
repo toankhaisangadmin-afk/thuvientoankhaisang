@@ -31,6 +31,7 @@ import {
   useThemeMode,
   type ThemeMode,
 } from "./components/ThemeAndPwaControls";
+import { TeacherStudentHandbookModal } from "./components/TeacherStudentHandbookModal";
 import { ParentReportViewer } from "./modules/ecosystem/ParentReportViewer";
 import VinaTestArenaModule from "./modules/vinatest/VinaTestArenaModule";
 import { AzotaTeacherClassroomLMS } from "./modules/azota-lms/AzotaTeacherClassroomLMS";
@@ -51,6 +52,7 @@ import type {
 } from "./modules/vinatest/vinatest-types";
 import {
   auth,
+  clearWorkspaceAccessToken,
   db,
   googleProvider,
   handleFirestoreError,
@@ -93,10 +95,28 @@ const AdminGovernancePanel = lazy(() =>
     default: m.AdminGovernancePanel,
   })),
 );
+const VnEduParentConnectPortal = lazy(() =>
+  import("./modules/vnedu-parent/VnEduParentConnectPortal").then((m) => ({
+    default: m.VnEduParentConnectPortal,
+  })),
+);
+const LiveWorkspaceClassroomHub = lazy(() =>
+  import("./components/LiveWorkspaceClassroomHub").then((m) => ({
+    default: m.LiveWorkspaceClassroomHub,
+  })),
+);
 
 const seedLibrary = seedDataRaw as unknown as VinaTestDataLibrary;
 
-type MainTab = "overview" | "arena" | "studio" | "classrooms" | "vault_help" | "admin" | "azota_lms";
+type MainTab =
+  | "overview"
+  | "arena"
+  | "studio"
+  | "classrooms"
+  | "vault_help"
+  | "admin"
+  | "azota_lms"
+  | "vnedu_parent";
 
 const STORAGE_KEY_PREFIX = "toankhaisang_db_v6_";
 const LEGACY_STORAGE_KEY_PREFIX = "toankhaisang_vinatest_db_v5_";
@@ -114,12 +134,23 @@ function loadUserDatabase(uid: string): Partial<PersistedUserDatabase> | null {
 }
 
 export default function App() {
-  // Handle public parent report deep-link (?report=<reportId>)
+  // Handle public parent report deep-link (?report=<reportId>) and 3rd-party embed (?embed=...)
   const [reportIdParam, setReportIdParam] = useState<string | null>(() => {
     try {
       return new URLSearchParams(window.location.search).get("report");
     } catch {
       return null;
+    }
+  });
+  const [embedParams] = useState<{ module: string | null; tenant: string }>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      return {
+        module: sp.get("embed"),
+        tenant: sp.get("tenant") || "tks-national",
+      };
+    } catch {
+      return { module: null, tenant: "tks-national" };
     }
   });
 
@@ -146,6 +177,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>("overview");
   const [inArenaExam, setInArenaExam] = useState<boolean>(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
+  const [showHandbookModal, setShowHandbookModal] = useState(false);
   const [toastNotice, setToastNotice] = useState<string | null>(null);
 
   const [externalCustomExam, setExternalCustomExam] = useState<{
@@ -311,6 +343,7 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    clearWorkspaceAccessToken();
     await signOut(auth);
     setShowAccountModal(false);
   };
@@ -478,7 +511,7 @@ export default function App() {
     setActiveTab("arena");
   };
 
-  // Role-adapted desktop navigation (4-5 links, strictly 1 row)
+  // Role-adapted desktop navigation (compact 1 row)
   const navItems = useMemo(() => {
     const adminItem = {
       id: "admin" as MainTab,
@@ -492,10 +525,17 @@ export default function App() {
       shortLabel: "Azota LMS",
       icon: GraduationCap,
     };
+    const vnEduItem = {
+      id: "vnedu_parent" as MainTab,
+      label: "Sổ Liên Lạc",
+      shortLabel: "Liên lạc",
+      icon: BookOpen,
+    };
     if (activePersona === "teacher") {
       const items = [
         { id: "overview" as MainTab, label: "Bảng điều khiển", shortLabel: "Trang chủ", icon: Compass },
         azotaItem,
+        vnEduItem,
         { id: "studio" as MainTab, label: "Xưởng Đề", shortLabel: "Xưởng Đề", icon: Wand2 },
         { id: "classrooms" as MainTab, label: "Lớp & Chấm bài", shortLabel: "Lớp học", icon: Users },
         { id: "arena" as MainTab, label: "Kho Đề 2.067", shortLabel: "Kho Đề", icon: Trophy },
@@ -507,6 +547,7 @@ export default function App() {
       const items = [
         { id: "overview" as MainTab, label: "Trực chiến", shortLabel: "Trang chủ", icon: Compass },
         azotaItem,
+        vnEduItem,
         { id: "vault_help" as MainTab, label: "Hàng đợi Trợ giúp", shortLabel: "Trợ giúp", icon: HeartHandshake },
         { id: "arena" as MainTab, label: "Kho Đề 2.067", shortLabel: "Kho Đề", icon: Trophy },
         ...(isAdmin ? [adminItem] : []),
@@ -516,6 +557,7 @@ export default function App() {
     return [
       { id: "overview" as MainTab, label: "Trang chủ", shortLabel: "Trang chủ", icon: Compass },
       azotaItem,
+      vnEduItem,
       { id: "arena" as MainTab, label: "Phòng thi & Kho Đề", shortLabel: "Phòng thi", icon: Trophy },
       { id: "classrooms" as MainTab, label: "Lớp học", shortLabel: "Lớp học", icon: Users },
       { id: "vault_help" as MainTab, label: "Thư viện & Hỏi bài", shortLabel: "Thư viện", icon: HeartHandshake },
@@ -537,6 +579,65 @@ export default function App() {
           }
         }}
       />
+    );
+  }
+
+  // If URL has ?embed=<module>&tenant=<tenantId>, render clean 3rd-party embed widget
+  if (
+    embedParams.module === "vnedu_parent" ||
+    embedParams.module === "azota_exam" ||
+    embedParams.module === "live_classroom"
+  ) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-2 md:p-4">
+        <Suspense
+          fallback={
+            <div className="mx-auto max-w-4xl rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center text-xs font-bold text-slate-500">
+              Đang tải module nhúng...
+            </div>
+          }
+        >
+          {embedParams.module === "vnedu_parent" && (
+            <VnEduParentConnectPortal
+              compactEmbed={true}
+              tenantId={embedParams.tenant}
+              currentUser={
+                firebaseUser
+                  ? {
+                      uid: firebaseUser.uid,
+                      displayName,
+                      email: firebaseUser.email,
+                    }
+                  : null
+              }
+            />
+          )}
+          {embedParams.module === "azota_exam" && (
+            <AzotaTeacherClassroomLMS
+              currentUser={{
+                uid: activeUid,
+                displayName,
+                email: firebaseUser?.email,
+                role: activePersona === "teacher" ? "teacher" : "student",
+              }}
+            />
+          )}
+          {embedParams.module === "live_classroom" && (
+            <div className="mx-auto max-w-5xl">
+              <LiveWorkspaceClassroomHub
+                tenantId={embedParams.tenant}
+                classroomId={`embed-${embedParams.tenant}`}
+                classroomName={`Lớp học Trực tuyến (${embedParams.tenant})`}
+                canManage={activePersona === "teacher" || isAdmin}
+                currentUser={{
+                  uid: activeUid,
+                  displayName,
+                }}
+              />
+            </div>
+          )}
+        </Suspense>
+      </div>
     );
   }
 
@@ -573,7 +674,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
       {/* Strict 1-Row 3-Zone Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs">
+      <header className="print:hidden sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 md:px-4">
           {/* Zone 1: Brand Identity */}
           <button
@@ -620,8 +721,17 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Theme Switcher + PWA Install + Stats + Account */}
+          {/* Zone 3: Handbook + Theme Switcher + PWA Install + Stats + Account */}
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowHandbookModal(true)}
+              title="Cẩm nang hướng dẫn Giáo viên & Học sinh"
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-blue-400 whitespace-nowrap cursor-pointer"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+              <span className="hidden lg:inline">Cẩm nang</span>
+            </button>
             <ThemeSwitcher theme={theme} onChange={handleThemeChange} />
             <PWAInstallButton />
 
@@ -682,7 +792,7 @@ export default function App() {
       <OfflineIndicator />
 
       {toastNotice && (
-        <div className="mx-auto max-w-6xl px-4 pt-3">
+        <div className="print:hidden mx-auto max-w-6xl px-4 pt-3">
           <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 px-4 py-2.5 text-xs font-bold text-emerald-900 dark:text-emerald-100 flex items-center justify-between">
             <span>{toastNotice}</span>
             <button
@@ -804,7 +914,7 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      <main className="pb-20 md:pb-12">
+      <main className={showHandbookModal ? "print:hidden pb-20 md:pb-12" : "pb-20 md:pb-12"}>
         {userProfile?.accountStatus === "suspended" && !isAdmin ? (
           <div className="mx-auto max-w-3xl p-6">
             <div className="rounded-3xl border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 p-8 text-center space-y-3">
@@ -1097,6 +1207,14 @@ export default function App() {
                         <Trophy className="h-4 w-4 text-amber-600" />
                         <span>Kho 2.067 Đề &amp; In PDF</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowHandbookModal(true)}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 px-4 py-2.5 text-xs font-extrabold text-emerald-900 dark:text-emerald-200 cursor-pointer"
+                      >
+                        <BookOpen className="h-4 w-4" />
+                        <span>Cẩm nang Giáo viên</span>
+                      </button>
                     </div>
                   </div>
 
@@ -1138,8 +1256,21 @@ export default function App() {
               </section>
             )}
 
-            {/* Shared 3-Pillar Ecosystem Quick Access */}
-            <section className="grid gap-4 md:grid-cols-3">
+            {/* Shared 4-Pillar Ecosystem Quick Access */}
+            <section className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+              <button
+                type="button"
+                onClick={() => setActiveTab("vnedu_parent")}
+                className="rounded-2xl border border-cyan-200 dark:border-cyan-800 bg-white dark:bg-slate-900 p-5 text-left hover:border-cyan-500 transition space-y-2 cursor-pointer"
+              >
+                <BookOpen className="h-5 w-5 text-cyan-600" />
+                <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
+                  Sổ Liên Lạc K-12 &amp; Lớp Live
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Bảng điểm TT27/TT22, Mầm non, Google Meet / Zoom Live, Zero-OTP QR và VietQR.
+                </p>
+              </button>
               <button
                 type="button"
                 onClick={() => setActiveTab("studio")}
@@ -1242,6 +1373,7 @@ export default function App() {
               teacherClassrooms={teacherClassrooms}
               onRequireSignIn={handleGoogleSignIn}
               onNavigateToClassrooms={() => setActiveTab("classrooms")}
+              onOpenHandbook={() => setShowHandbookModal(true)}
             />
           )}
 
@@ -1257,6 +1389,7 @@ export default function App() {
               seedQuestions={seedLibrary.questions}
               onRequireSignIn={handleGoogleSignIn}
               onPreviewReport={(id) => setReportIdParam(id)}
+              onOpenHandbook={() => setShowHandbookModal(true)}
             />
           )}
 
@@ -1289,16 +1422,47 @@ export default function App() {
               onRequireSignIn={handleGoogleSignIn}
             />
           )}
+
+          {activeTab === "vnedu_parent" && (
+            <VnEduParentConnectPortal
+              tenantId="tks-national"
+              currentUser={
+                firebaseUser
+                  ? {
+                      uid: firebaseUser.uid,
+                      displayName,
+                      email: firebaseUser.email,
+                    }
+                  : null
+              }
+              onOpenPracticeExamForChild={({ child, weakSkill }) => {
+                const keyword = (weakSkill || "").toLowerCase().trim();
+                const matched = allQuestionPool.filter((q) => {
+                  const hay = `${q.topic || ""} ${q.chapter || ""} ${q.questionCategory || ""} ${q.content || ""}`.toLowerCase();
+                  return keyword ? hay.includes(keyword.slice(0, 8)) : true;
+                });
+                const selected = (matched.length >= 3 ? matched : allQuestionPool).slice(0, 5);
+                if (selected.length > 0) {
+                  setExternalCustomExam({
+                    title: `Luyện bù cho ${child.fullName}: ${weakSkill || "Trọng tâm"}`,
+                    questions: selected,
+                    nonce: Date.now(),
+                  });
+                }
+                setActiveTab("arena");
+              }}
+            />
+          )}
         </Suspense>
           </>
         )}
       </main>
 
-      {/* Mobile Sticky Bottom Thumb Bar (Hidden inside active Zen CBT Exam Room) */}
+      {/* Mobile Sticky Bottom Thumb Bar (Hidden inside active Zen CBT Exam Room & Print) */}
       {!inArenaExam && (
         <nav
           aria-label="Điều hướng di động"
-          className="md:hidden fixed bottom-0 inset-x-0 z-40 grid h-16 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs"
+          className="print:hidden md:hidden fixed bottom-0 inset-x-0 z-40 grid h-16 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs"
           style={{ gridTemplateColumns: `repeat(${Math.min(5, navItems.length)}, minmax(0, 1fr))` }}
         >
           {navItems.slice(0, 5).map((item) => {
@@ -1322,6 +1486,13 @@ export default function App() {
           })}
         </nav>
       )}
+      {/* Detailed Teacher & Student/Parent Handbook Modal */}
+      <TeacherStudentHandbookModal
+        open={showHandbookModal}
+        initialRole={activePersona === "teacher" ? "teacher" : "student"}
+        onClose={() => setShowHandbookModal(false)}
+        onJumpToTab={(tab) => setActiveTab(tab)}
+      />
     </div>
   );
 }

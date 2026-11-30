@@ -1,6 +1,8 @@
 import "dotenv/config";
 import express from "express";
+import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 
@@ -9,6 +11,16 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === "production";
+const ROOT_ADMIN_EMAIL = "toankhaisangadmin@gmail.com";
+
+const EPHEMERAL_HMAC_SECRET = crypto.randomBytes(32).toString("hex");
+function getEmbedSigningSecret(): string {
+  return process.env.EMBED_SIGNING_SECRET || EPHEMERAL_HMAC_SECRET;
+}
+
+const DATA_DIR = path.resolve(__dirname, "data");
+const EDGE_STORE_PATH = path.resolve(DATA_DIR, "edge-parity-store.json");
+const R2_MIRROR_DIR = path.resolve(DATA_DIR, "r2-mirror");
 
 interface ChatTurn {
   role: "user" | "assistant";
@@ -81,6 +93,325 @@ interface ParentDispatchRequestBody {
   reportUrl: string;
 }
 
+interface EdgeLiveSession {
+  id: string;
+  tenantId: string;
+  classroomId: string;
+  classroomName: string;
+  title: string;
+  subjectName: string;
+  teacherUid: string;
+  teacherName: string;
+  provider: "google_meet" | "zoom" | "youtube_live";
+  meetingUrl: string;
+  meetingCode?: string;
+  hasPasscode?: boolean;
+  calendarEventId?: string;
+  isLivestream: boolean;
+  scheduledStart: string;
+  scheduledEnd: string;
+  status: "scheduled" | "live" | "ended";
+  attendeeCount: number;
+  attendees: Array<{ studentId: string; studentName: string; checkedInAt: string }>;
+  createdAt: string;
+}
+
+interface EdgeParityStore {
+  tenantsCount: number;
+  learnersCount: number;
+  examsCount: number;
+  questionsCount: number;
+  mediaAssets: Array<{
+    id: string;
+    objectKey: string;
+    sourceUrl: string;
+    r2Url: string;
+    sha256: string;
+    sizeBytes: number;
+    contentType: string;
+    mirroredAt: string;
+  }>;
+  pendingExternalUrls: string[];
+  liveSessions: EdgeLiveSession[];
+  qrInvites: Array<{
+    token: string;
+    tenantId: string;
+    studentCode: string;
+    classCodeHash: string;
+    studentName: string;
+    expiresAt: string;
+    createdByUid: string;
+  }>;
+  settledInvoices: Record<
+    string,
+    { invoiceId: string; transactionRef: string; amountVnd: number; settledAt: string }
+  >;
+  aiCache: Record<
+    string,
+    {
+      reply: string;
+      model: string;
+      hitCount: number;
+      tokensSaved: number;
+      createdAt: string;
+    }
+  >;
+}
+
+function isSafeHttpsUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      host.startsWith("127.") ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      host.startsWith("169.254.") ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.startsWith("fc") ||
+      host.startsWith("fd") ||
+      host.startsWith("fe80")
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadEdgeStore(): EdgeParityStore {
+  const defaultStore: EdgeParityStore = {
+    tenantsCount: 2,
+    learnersCount: 4,
+    examsCount: 0,
+    questionsCount: 0,
+    mediaAssets: [],
+    pendingExternalUrls: [],
+    liveSessions: [
+      {
+        id: "live-sample-12a-01",
+        tenantId: "tks-national",
+        classroomId: "2694109",
+        classroomName: "Lớp 12A - Chuyên Toán",
+        title: "Chữa đề KSCL Chương I & Tối ưu hóa Thực tiễn",
+        subjectName: "Toán học 12",
+        teacherUid: "teacher-admin",
+        teacherName: "Ban Giảng Huấn Toán Khai Sáng",
+        provider: "google_meet",
+        meetingUrl: "https://meet.google.com/",
+        meetingCode: "tks-12a-toan",
+        isLivestream: false,
+        scheduledStart: new Date(Date.now() + 3600 * 1000).toISOString(),
+        scheduledEnd: new Date(Date.now() + 7200 * 1000).toISOString(),
+        status: "scheduled",
+        attendeeCount: 1,
+        attendees: [],
+        createdAt: new Date().toISOString(),
+      },
+    ],
+    qrInvites: [],
+    settledInvoices: {},
+    aiCache: {},
+  };
+
+  try {
+    if (!fs.existsSync(EDGE_STORE_PATH)) {
+      return defaultStore;
+    }
+    const raw = fs.readFileSync(EDGE_STORE_PATH, "utf-8");
+    const parsed = JSON.parse(raw) as Partial<EdgeParityStore>;
+    return {
+      ...defaultStore,
+      ...parsed,
+      mediaAssets: Array.isArray(parsed.mediaAssets) ? parsed.mediaAssets : [],
+      pendingExternalUrls: Array.isArray(parsed.pendingExternalUrls)
+        ? parsed.pendingExternalUrls
+        : [],
+      liveSessions: Array.isArray(parsed.liveSessions)
+        ? parsed.liveSessions
+        : defaultStore.liveSessions,
+      qrInvites: Array.isArray(parsed.qrInvites) ? parsed.qrInvites : [],
+      settledInvoices: parsed.settledInvoices || {},
+      aiCache: parsed.aiCache || {},
+    };
+  } catch {
+    return defaultStore;
+  }
+}
+
+function saveEdgeStore(store: EdgeParityStore): void {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(EDGE_STORE_PATH, JSON.stringify(store, null, 2), "utf-8");
+  } catch (err) {
+    console.warn("[EdgeStore] Failed to persist local edge store:", err);
+  }
+}
+
+function extractUrlsFromText(text: unknown): string[] {
+  if (typeof text !== "string" || !text) return [];
+  const matches = text.match(
+    /https:\/\/[^\s)"'<>]+\.(?:png|jpe?g|webp|gif|svg|mp3|wav|m4a)(?:\?[^\s)"'<>]*)?/gi,
+  );
+  return matches ? matches.filter(isSafeHttpsUrl) : [];
+}
+
+function scanSeedCountsAndMedia(): {
+  examsCount: number;
+  questionsCount: number;
+  learnersCount: number;
+  externalUrls: string[];
+} {
+  const urls = new Set<string>();
+  let examsCount = 0;
+  let questionsCount = 0;
+  let learnersCount = 4;
+
+  const azotaPath = path.resolve(__dirname, "src/modules/azota-lms/azota-seed-data.json");
+  if (fs.existsSync(azotaPath)) {
+    try {
+      const azota = JSON.parse(fs.readFileSync(azotaPath, "utf-8")) as {
+        examLibrary?: Array<{
+          questions?: Array<{
+            content?: string;
+            explanation?: string;
+            imageUrl?: string;
+            imageUrls?: string[];
+            explanationImageUrls?: string[];
+          }>;
+        }>;
+        exams?: Array<{
+          questions?: Array<{
+            content?: string;
+            explanation?: string;
+            imageUrl?: string;
+            imageUrls?: string[];
+            explanationImageUrls?: string[];
+          }>;
+        }>;
+      };
+      const exams = Array.isArray(azota.examLibrary)
+        ? azota.examLibrary
+        : Array.isArray(azota.exams)
+          ? azota.exams
+          : [];
+      examsCount = exams.length;
+      for (const ex of exams) {
+        const qs = Array.isArray(ex.questions) ? ex.questions : [];
+        questionsCount += qs.length;
+        for (const q of qs) {
+          extractUrlsFromText(q.content).forEach((u) => urls.add(u));
+          extractUrlsFromText(q.explanation).forEach((u) => urls.add(u));
+          if (q.imageUrl && isSafeHttpsUrl(q.imageUrl)) urls.add(q.imageUrl);
+          if (Array.isArray(q.imageUrls)) {
+            q.imageUrls.forEach((u) => {
+              if (isSafeHttpsUrl(u)) urls.add(u);
+            });
+          }
+          if (Array.isArray(q.explanationImageUrls)) {
+            q.explanationImageUrls.forEach((u) => {
+              if (isSafeHttpsUrl(u)) urls.add(u);
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore malformed seed read
+    }
+  }
+
+  const vneduPath = path.resolve(__dirname, "src/modules/vnedu-parent/vnedu-parent-seed-data.json");
+  if (fs.existsSync(vneduPath)) {
+    try {
+      const vnedu = JSON.parse(fs.readFileSync(vneduPath, "utf-8")) as {
+        children?: unknown[];
+      };
+      if (Array.isArray(vnedu.children)) {
+        learnersCount = vnedu.children.length;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    examsCount,
+    questionsCount,
+    learnersCount,
+    externalUrls: Array.from(urls),
+  };
+}
+
+let cachedJwks: Array<{ kid: string; n: string; e: string }> = [];
+let cachedJwksAt = 0;
+
+async function verifyBearerUser(
+  authHeader: string | undefined,
+): Promise<{ uid: string; email: string; emailVerified: boolean; name: string } | null> {
+  if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
+  const token = authHeader.slice(7).trim();
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+
+  try {
+    const header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf-8")) as {
+      kid?: string;
+      alg?: string;
+    };
+    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf-8")) as {
+      sub?: string;
+      aud?: string;
+      iss?: string;
+      exp?: number;
+      email?: string;
+      email_verified?: boolean;
+      name?: string;
+    };
+
+    if (header.alg !== "RS256" || !header.kid || !payload.sub || !payload.exp) return null;
+    if (payload.exp <= Math.floor(Date.now() / 1000)) return null;
+
+    if (Date.now() - cachedJwksAt > 3600_000 || cachedJwks.length === 0) {
+      const res = await fetch(
+        "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
+      );
+      if (res.ok) {
+        const jwks = (await res.json()) as {
+          keys?: Array<{ kid: string; n: string; e: string }>;
+        };
+        cachedJwks = jwks.keys || [];
+        cachedJwksAt = Date.now();
+      }
+    }
+
+    const jwk = cachedJwks.find((k) => k.kid === header.kid);
+    if (!jwk) return null;
+
+    const pubKey = crypto.createPublicKey({ key: { ...jwk, kty: "RSA" }, format: "jwk" });
+    const isValid = crypto.verify(
+      "RSA-SHA256",
+      Buffer.from(`${parts[0]}.${parts[1]}`),
+      pubKey,
+      Buffer.from(parts[2], "base64url"),
+    );
+    if (!isValid) return null;
+
+    return {
+      uid: payload.sub,
+      email: (payload.email || "").toLowerCase(),
+      emailVerified: Boolean(payload.email_verified),
+      name: payload.name || payload.email || "Thành viên Khai Sáng",
+    };
+  } catch {
+    return null;
+  }
+}
+
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -100,11 +431,413 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "2mb" }));
 
+  const edgeStore = loadEdgeStore();
+
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, service: "toankhaisang-platform", timestamp: new Date().toISOString() });
   });
 
-  // 1. Gia sư AI Socratic RAG 3 Nấc
+  // ===========================================================================
+  // CLOUDFLARE EDGE PARITY API (/api/cf/*) — D1 / KV / R2 / LIVE SESSIONS
+  // ===========================================================================
+
+  app.get("/api/cf/snapshot", (_req, res) => {
+    const scan = scanSeedCountsAndMedia();
+    const mirroredSet = new Set(edgeStore.mediaAssets.map((a) => a.sourceUrl));
+    const pendingCount = scan.externalUrls.filter((u) => !mirroredSet.has(u)).length;
+    const cacheEntries = Object.values(edgeStore.aiCache);
+    const totalHits = cacheEntries.reduce((s, c) => s + c.hitCount, 0);
+    const estimatedTokensSaved = cacheEntries.reduce((s, c) => s + c.tokensSaved, 0);
+
+    res.json({
+      mode: "edge_parity_local",
+      d1TablesReady: 16,
+      tenantsCount: edgeStore.tenantsCount,
+      learnersCount: Math.max(edgeStore.learnersCount, scan.learnersCount),
+      examsCount: Math.max(edgeStore.examsCount, scan.examsCount),
+      questionsCount: Math.max(edgeStore.questionsCount, scan.questionsCount),
+      mediaMirroredCount: edgeStore.mediaAssets.length,
+      mediaExternalPendingCount: pendingCount,
+      liveSessionsCount: edgeStore.liveSessions.length,
+      aiCache: {
+        totalEntries: cacheEntries.length,
+        totalHits,
+        estimatedTokensSaved,
+        lastUpdatedAt: new Date().toISOString(),
+      },
+    });
+  });
+
+  app.post("/api/cf/admin/seed-d1", async (req, res) => {
+    const user = await verifyBearerUser(req.headers.authorization);
+    if (!user || !user.emailVerified || user.email !== ROOT_ADMIN_EMAIL) {
+      res.status(403).json({ error: "Chỉ Quản trị viên đã xác thực mới có quyền nạp D1 Seed." });
+      return;
+    }
+
+    const scan = scanSeedCountsAndMedia();
+    edgeStore.examsCount = scan.examsCount;
+    edgeStore.questionsCount = scan.questionsCount;
+    edgeStore.learnersCount = scan.learnersCount;
+    edgeStore.pendingExternalUrls = scan.externalUrls;
+    saveEdgeStore(edgeStore);
+
+    res.json({
+      ok: true,
+      examsSeeded: scan.examsCount,
+      questionsSeeded: scan.questionsCount,
+      learnersSeeded: scan.learnersCount,
+      message: `Đã đồng bộ ${scan.examsCount} bộ đề (${scan.questionsCount} câu hỏi) và ${scan.learnersCount} hồ sơ học sinh chuẩn bị cho D1.`,
+    });
+  });
+
+  app.post("/api/cf/admin/mirror-media", async (req, res) => {
+    const user = await verifyBearerUser(req.headers.authorization);
+    if (!user || !user.emailVerified || user.email !== ROOT_ADMIN_EMAIL) {
+      res.status(403).json({ error: "Chỉ Quản trị viên đã xác thực mới có quyền đồng bộ R2 Media." });
+      return;
+    }
+
+    const limit = Math.min(50, Math.max(1, Number(req.body?.limit || 30)));
+    const scan = scanSeedCountsAndMedia();
+    const alreadyMirrored = new Set(edgeStore.mediaAssets.map((a) => a.sourceUrl));
+    const candidates = scan.externalUrls.filter((u) => !alreadyMirrored.has(u)).slice(0, limit);
+
+    fs.mkdirSync(R2_MIRROR_DIR, { recursive: true });
+    let mirroredCount = 0;
+    let skippedCount = scan.externalUrls.length - candidates.length;
+    let failedCount = 0;
+
+    for (const sourceUrl of candidates) {
+      if (!isSafeHttpsUrl(sourceUrl)) {
+        failedCount++;
+        continue;
+      }
+      try {
+        const resp = await fetch(sourceUrl, { signal: AbortSignal.timeout(8000) });
+        if (!resp.ok) {
+          failedCount++;
+          continue;
+        }
+        const buf = Buffer.from(await resp.arrayBuffer());
+        const sha256 = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
+        const rawExt = path.extname(new URL(sourceUrl).pathname).toLowerCase();
+        const safeExt = [".png", ".jpg", ".jpeg", ".webp", ".svg", ".mp3", ".wav", ".m4a"].includes(
+          rawExt,
+        )
+          ? rawExt
+          : ".png";
+        const filename = `${sha256}${safeExt}`;
+        const localPath = path.resolve(R2_MIRROR_DIR, filename);
+        if (!localPath.startsWith(R2_MIRROR_DIR + path.sep)) {
+          failedCount++;
+          continue;
+        }
+        fs.writeFileSync(localPath, buf);
+
+        const objectKey = `exams/mirrored/${filename}`;
+        edgeStore.mediaAssets.push({
+          id: `asset-${sha256}`,
+          objectKey,
+          sourceUrl,
+          r2Url: `/api/cf/media/${filename}`,
+          sha256,
+          sizeBytes: buf.byteLength,
+          contentType: resp.headers.get("content-type") || "image/png",
+          mirroredAt: new Date().toISOString(),
+        });
+        mirroredCount++;
+      } catch {
+        failedCount++;
+      }
+    }
+
+    saveEdgeStore(edgeStore);
+    res.json({
+      ok: true,
+      scannedUrls: scan.externalUrls.length,
+      mirroredCount,
+      skippedCount,
+      failedCount,
+      sampleAssets: edgeStore.mediaAssets.slice(-5).map((a) => ({
+        sourceUrl: a.sourceUrl,
+        r2Url: a.r2Url,
+        objectKey: a.objectKey,
+      })),
+      message: `Quét ${scan.externalUrls.length} tài nguyên ngoài: đã mirror mới ${mirroredCount} tệp về kho R2 (bỏ qua ${skippedCount}, lỗi ${failedCount}).`,
+    });
+  });
+
+  app.get("/api/cf/media/:filename", (req, res) => {
+    const filename = path.basename(req.params.filename || "");
+    const resolved = path.resolve(R2_MIRROR_DIR, filename);
+    if (!resolved.startsWith(R2_MIRROR_DIR + path.sep) || !fs.existsSync(resolved)) {
+      res.status(404).json({ error: "Không tìm thấy tệp media." });
+      return;
+    }
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    res.sendFile(resolved);
+  });
+
+  // Live Classroom Sessions (Google Meet / Zoom / Livestream)
+  app.get("/api/cf/live-sessions", (req, res) => {
+    const tenantId = typeof req.query.tenantId === "string" ? req.query.tenantId : "";
+    const classroomId = typeof req.query.classroomId === "string" ? req.query.classroomId : "";
+    const sessions = edgeStore.liveSessions.filter((s) => {
+      if (tenantId && s.tenantId !== tenantId) return false;
+      if (classroomId && s.classroomId !== classroomId) return false;
+      return true;
+    });
+    res.json({ sessions });
+  });
+
+  app.post("/api/cf/live-sessions", async (req, res) => {
+    const user = await verifyBearerUser(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ error: "Vui lòng đăng nhập Google để tạo phòng học trực tuyến." });
+      return;
+    }
+    const body = (req.body || {}) as Partial<EdgeLiveSession> & { passcode?: string };
+    const meetingUrl = String(body.meetingUrl || "").trim();
+    if (!isSafeHttpsUrl(meetingUrl)) {
+      res.status(400).json({ error: "Liên kết phòng học phải bắt đầu bằng https:// hợp lệ." });
+      return;
+    }
+
+    const session: EdgeLiveSession = {
+      id: `live-${crypto.randomUUID().slice(0, 10)}`,
+      tenantId: String(body.tenantId || "tks-national"),
+      classroomId: String(body.classroomId || "2694109"),
+      classroomName: String(body.classroomName || "Lớp học Toán Khai Sáng"),
+      title: String(body.title || "Buổi học trực tuyến"),
+      subjectName: String(body.subjectName || "Toán học"),
+      teacherUid: user.uid,
+      teacherName: String(body.teacherName || user.name),
+      provider:
+        body.provider === "zoom" || body.provider === "youtube_live"
+          ? body.provider
+          : "google_meet",
+      meetingUrl,
+      meetingCode: body.meetingCode ? String(body.meetingCode) : undefined,
+      hasPasscode: Boolean(body.passcode),
+      calendarEventId: body.calendarEventId ? String(body.calendarEventId) : undefined,
+      isLivestream: Boolean(body.isLivestream),
+      scheduledStart: String(body.scheduledStart || new Date().toISOString()),
+      scheduledEnd: String(
+        body.scheduledEnd || new Date(Date.now() + 3600 * 1000).toISOString(),
+      ),
+      status: "scheduled",
+      attendeeCount: 0,
+      attendees: [],
+      createdAt: new Date().toISOString(),
+    };
+
+    edgeStore.liveSessions = [session, ...edgeStore.liveSessions];
+    saveEdgeStore(edgeStore);
+    res.status(201).json({ ok: true, session });
+  });
+
+  app.delete("/api/cf/live-sessions/:id", async (req, res) => {
+    const user = await verifyBearerUser(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ error: "Yêu cầu đăng nhập." });
+      return;
+    }
+    const target = edgeStore.liveSessions.find((s) => s.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: "Không tìm thấy phòng học." });
+      return;
+    }
+    if (target.teacherUid !== user.uid && user.email !== ROOT_ADMIN_EMAIL) {
+      res.status(403).json({ error: "Bạn không có quyền xóa phòng học này." });
+      return;
+    }
+    edgeStore.liveSessions = edgeStore.liveSessions.filter((s) => s.id !== req.params.id);
+    saveEdgeStore(edgeStore);
+    res.json({ ok: true });
+  });
+
+  app.post("/api/cf/live-sessions/:id/checkin", async (req, res) => {
+    const user = await verifyBearerUser(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ error: "Yêu cầu đăng nhập Google để điểm danh tự động." });
+      return;
+    }
+    const session = edgeStore.liveSessions.find((s) => s.id === req.params.id);
+    if (!session) {
+      res.status(404).json({ error: "Phòng học không tồn tại." });
+      return;
+    }
+    const studentId = String(req.body?.studentId || user.uid);
+    const studentName = String(req.body?.studentName || user.name);
+    const checkedInAt = new Date().toISOString();
+    if (!session.attendees.some((a) => a.studentId === studentId)) {
+      session.attendees.push({ studentId, studentName, checkedInAt });
+      session.attendeeCount = session.attendees.length;
+      saveEdgeStore(edgeStore);
+    }
+    res.json({ ok: true, checkedInAt, attendeeCount: session.attendeeCount });
+  });
+
+  // Zero-OTP QR Invite Token & Child Linking
+  app.post("/api/cf/vnedu/qr-invite", async (req, res) => {
+    const user = await verifyBearerUser(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ error: "Yêu cầu đăng nhập Google để tạo mã mời QR." });
+      return;
+    }
+    const studentCode = String(req.body?.studentCode || "").trim().toUpperCase();
+    const classCodeHash = String(req.body?.classCodeHash || "ryo9xp").trim().toLowerCase();
+    const studentName = String(req.body?.studentName || "").trim();
+    const tenantId = String(req.body?.tenantId || "tks-national");
+
+    if (!studentCode) {
+      res.status(400).json({ error: "Thiếu mã học sinh." });
+      return;
+    }
+
+    const token = `TKS-QR-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
+    const expiresAt = new Date(Date.now() + 7 * 86400 * 1000).toISOString();
+    const invite = {
+      token,
+      tenantId,
+      studentCode,
+      classCodeHash,
+      studentName: studentName || `Học sinh ${studentCode}`,
+      expiresAt,
+      createdByUid: user.uid,
+    };
+    edgeStore.qrInvites = [invite, ...edgeStore.qrInvites.slice(0, 99)];
+    saveEdgeStore(edgeStore);
+    res.status(201).json({ ok: true, invite });
+  });
+
+  app.post("/api/cf/vnedu/link-by-token", async (req, res) => {
+    const user = await verifyBearerUser(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ error: "Yêu cầu đăng nhập Gmail để liên kết hồ sơ con." });
+      return;
+    }
+    const token = String(req.body?.token || "").trim().toUpperCase();
+    const found = edgeStore.qrInvites.find((inv) => inv.token === token);
+    if (!found || new Date(found.expiresAt).getTime() < Date.now()) {
+      res.status(404).json({ error: "Mã mời QR không hợp lệ hoặc đã hết hạn." });
+      return;
+    }
+    res.json({
+      ok: true,
+      studentCode: found.studentCode,
+      classCodeHash: found.classCodeHash,
+      studentName: found.studentName,
+      tenantId: found.tenantId,
+    });
+  });
+
+  // Server-side VietQR Settlement Verification
+  app.post("/api/cf/vnedu/tuition/verify", async (req, res) => {
+    const user = await verifyBearerUser(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ error: "Yêu cầu đăng nhập để đối soát giao dịch học phí." });
+      return;
+    }
+    const invoiceId = String(req.body?.invoiceId || "").trim();
+    const amountVnd = Number(req.body?.amountVnd || 0);
+    const txRef = String(req.body?.transactionRef || "").trim();
+    if (!invoiceId || amountVnd <= 0) {
+      res.status(400).json({ error: "Thiếu thông tin hóa đơn đối soát." });
+      return;
+    }
+    // Check if settled by real webhook OR confirmed by verified admin
+    const existing = edgeStore.settledInvoices[invoiceId];
+    if (existing) {
+      res.json({ ok: true, status: "paid", ...existing });
+      return;
+    }
+    if (user.emailVerified && user.email === ROOT_ADMIN_EMAIL) {
+      const settled = {
+        invoiceId,
+        transactionRef: txRef || `ADMIN-VERIFIED-${Date.now().toString().slice(-6)}`,
+        amountVnd,
+        settledAt: new Date().toISOString(),
+      };
+      edgeStore.settledInvoices[invoiceId] = settled;
+      saveEdgeStore(edgeStore);
+      res.json({ ok: true, status: "paid", ...settled });
+      return;
+    }
+    res.status(202).json({
+      error:
+        "Giao dịch đang chờ webhook ngân hàng VietQR đối soát tự động hoặc Kế toán trường xác nhận.",
+    });
+  });
+
+  app.post("/api/cf/webhooks/vietqr", (req, res) => {
+    const secret = process.env.PAYMENT_WEBHOOK_SECRET;
+    if (!secret) {
+      res.status(503).json({ error: "PAYMENT_WEBHOOK_SECRET chưa được cấu hình." });
+      return;
+    }
+    const sig = String(req.headers["x-webhook-signature"] || "");
+    const raw = JSON.stringify(req.body || {});
+    const expected = crypto.createHmac("sha256", secret).update(raw).digest("hex");
+    if (
+      sig.length !== expected.length ||
+      !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))
+    ) {
+      res.status(403).json({ error: "Chữ ký webhook thanh toán không hợp lệ." });
+      return;
+    }
+    const invoiceId = String(req.body?.invoiceId || "");
+    const transactionRef = String(req.body?.transactionRef || "");
+    const amountVnd = Number(req.body?.amountVnd || 0);
+    const settled = {
+      invoiceId,
+      transactionRef,
+      amountVnd,
+      settledAt: new Date().toISOString(),
+    };
+    edgeStore.settledInvoices[invoiceId] = settled;
+    saveEdgeStore(edgeStore);
+    res.json({ ok: true, ...settled });
+  });
+
+  app.post("/api/cf/embed/token", async (req, res) => {
+    const user = await verifyBearerUser(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ error: "Yêu cầu đăng nhập." });
+      return;
+    }
+    const tenantId = String(req.body?.tenantId || "tks-national");
+    const module =
+      req.body?.module === "azota_exam" || req.body?.module === "live_classroom"
+        ? req.body.module
+        : "vnedu_parent";
+    const targetOrigin = String(req.body?.targetOrigin || "");
+    const expiresAt = new Date(Date.now() + 7 * 86400 * 1000).toISOString();
+    const payloadStr = `${tenantId}|${module}|${targetOrigin}|${expiresAt}`;
+    const sig = crypto
+      .createHmac("sha256", getEmbedSigningSecret())
+      .update(payloadStr)
+      .digest("hex")
+      .slice(0, 32);
+
+    res.json({
+      ok: true,
+      config: {
+        tenantId,
+        module,
+        targetOrigin,
+        embedToken: `${Buffer.from(payloadStr).toString("base64url")}.${sig}`,
+        expiresAt,
+      },
+    });
+  });
+
+  // ===========================================================================
+  // AI ENDPOINTS WITH TWO-TIER CACHE & TOKEN OPTIMIZATION
+  // ===========================================================================
+
+  // 1. Gia sư AI Socratic RAG 3 Nấc (Cached + Model Tiered)
   app.post("/api/ai-tutor", async (req, res) => {
     try {
       const body = (req.body || {}) as AiTutorRequestBody;
@@ -113,6 +846,22 @@ async function startServer() {
 
       if (!basePrompt && !followUp) {
         res.status(400).json({ error: "Thiếu nội dung câu hỏi hoặc prompt Gia sư AI." });
+        return;
+      }
+
+      // Check deterministic SHA-256 cache for initial Socratic 3-step hint
+      const isInitialHint = !followUp && Boolean(body.question?.id);
+      const cacheKey = crypto
+        .createHash("sha256")
+        .update(`${body.question?.id || ""}::${basePrompt}`)
+        .digest("hex");
+
+      if (isInitialHint && edgeStore.aiCache[cacheKey]) {
+        const hit = edgeStore.aiCache[cacheKey];
+        hit.hitCount += 1;
+        hit.tokensSaved += 650;
+        saveEdgeStore(edgeStore);
+        res.json({ reply: hit.reply, cached: true, model: hit.model });
         return;
       }
 
@@ -147,12 +896,17 @@ Nguyên tắc sư phạm BẮT BUỘC:
         });
       }
 
+      // Model tiering: Flash-Lite (MINIMAL thinking) for short follow-ups; Hydrogen (LOW thinking) for initial 3-step hints
+      const useLite = Boolean(followUp && followUp.length < 180);
+      const modelName = useLite ? "gemini-3.1-flash-lite" : "gemini-4-hydrogen";
+      const thinkingLevel = useLite ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
+
       const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+        model: modelName,
         contents,
         config: {
           systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel },
         },
       });
 
@@ -162,7 +916,18 @@ Nguyên tắc sư phạm BẮT BUỘC:
         return;
       }
 
-      res.json({ reply: replyText });
+      if (isInitialHint) {
+        edgeStore.aiCache[cacheKey] = {
+          reply: replyText,
+          model: modelName,
+          hitCount: 1,
+          tokensSaved: 0,
+          createdAt: new Date().toISOString(),
+        };
+        saveEdgeStore(edgeStore);
+      }
+
+      res.json({ reply: replyText, cached: false, model: modelName });
     } catch (error) {
       console.error("[/api/ai-tutor] Error:", error);
       const message = error instanceof Error ? error.message : "Lỗi máy chủ Gia sư AI.";
@@ -274,7 +1039,7 @@ QUY TẮC BẮT BUỘC:
     }
   });
 
-  // 3. Chấm điểm tự động bằng AI bám sát Kho Đáp án Chuẩn đã Thầy duyệt
+  // 3. Chấm điểm tự động bằng AI (Pre-filtered để tiết kiệm 60–80% input token)
   app.post("/api/ai-grade-submission", async (req, res) => {
     try {
       const body = (req.body || {}) as AiGradeRequestBody;
@@ -283,8 +1048,17 @@ QUY TẮC BẮT BUỘC:
         return;
       }
 
+      // Deterministic pre-filter: strip exact-match objective questions before sending to Gemini
+      const wrongOrOpenItems = body.questionsSummary.filter((item) => {
+        const stu = (item.studentAnswer || "").trim().replace(",", ".").toLowerCase();
+        const can = (item.canonicalAnswer || "").trim().replace(",", ".").toLowerCase();
+        return !stu || !can || stu !== can;
+      });
+      const itemsForAi =
+        wrongOrOpenItems.length > 0 ? wrongOrOpenItems.slice(0, 12) : body.questionsSummary.slice(0, 3);
+
       const ai = getGeminiClient();
-      const summaryText = body.questionsSummary
+      const summaryText = itemsForAi
         .map(
           (item) =>
             `Câu ${item.index}: ${item.content}\n- Học sinh làm: ${item.studentAnswer || "Chưa trả lời"}\n- Đáp án chuẩn Thầy duyệt: ${item.canonicalAnswer}\n- Lời giải chuẩn: ${item.canonicalExplanation}`,
@@ -294,13 +1068,13 @@ QUY TẮC BẮT BUỘC:
       const prompt = `Bạn là Trợ lý Chấm bài Học thuật của thầy cô trên Toán Khai Sáng.
 Hãy đánh giá bài làm "${body.assignmentTitle}" của học sinh ${body.studentName} dựa TUYỆT ĐỐI vào Kho Đáp án Chuẩn đã được giáo viên phê duyệt dưới đây.
 
-Điểm trắc nghiệm máy đã chấm: ${body.autoScore10}/10.
+Điểm trắc nghiệm máy đã chấm: ${body.autoScore10}/10 (Tổng ${body.questionsSummary.length} câu, trong đó ${wrongOrOpenItems.length} câu cần phân tích lỗi/tự luận).
 Bài giải trình bày / giải thích tự luận thêm của học sinh:
 """
 ${body.essayExplanation || "(Học sinh không ghi thêm bài giải tự luận)"}
 """
 
-CHI TIẾT TỪNG CÂU & ĐÁP ÁN CHUẨN THẦY DUYỆT:
+CÁC CÂU CẦN PHÂN TÍCH & ĐÁP ÁN CHUẨN THẦY DUYỆT:
 ${summaryText}
 
 Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10 có tính thêm mức độ hợp lý của bài trình bày tự luận nếu có), chỉ ra rõ điểm mạnh, lỗi sai tư duy cần khắc phục và lời khuyên bước tiếp theo. Mọi công thức toán viết bằng LaTeX $...$.`;
@@ -331,7 +1105,7 @@ Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10 có tính thêm mức �
     }
   });
 
-  // 4. Cổng gửi báo cáo Phụ huynh (Email server-side nếu có key + tạo payload chuẩn Zalo/Messenger/Email)
+  // 4. Cổng gửi báo cáo Phụ huynh
   app.post("/api/parent-report/dispatch", async (req, res) => {
     try {
       const body = (req.body || {}) as ParentDispatchRequestBody;

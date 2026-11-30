@@ -7,14 +7,21 @@ import {
   BookCheck,
   CheckCircle2,
   ClipboardList,
+  Cloud,
+  Code2,
+  Copy,
+  Database,
   Download,
   FileSpreadsheet,
   FileText,
   Filter,
   GraduationCap,
+  HardDrive,
   HeartHandshake,
   Lock,
   Printer,
+  QrCode,
+  RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -23,6 +30,20 @@ import {
   UserCheck,
   Users,
 } from "lucide-react";
+import {
+  createQrInviteToken,
+  fetchEdgeSnapshot,
+  generateSignedEmbedConfig,
+  triggerAdminMirrorMediaR2,
+  triggerAdminSeedD1,
+} from "../../adapters/cloudflareEdgeClient";
+import { LiveWorkspaceClassroomHub } from "../../components/LiveWorkspaceClassroomHub";
+import { buildEmbedSnippetHtml } from "../../core/embed-sdk";
+import type {
+  CloudflareEdgeSnapshot,
+  EmbedWidgetConfig,
+  QrInviteTokenPayload,
+} from "../../core/edu-types";
 import { MathRenderer } from "../vinatest/MathRenderer";
 import type {
   AdminAuditLogDoc,
@@ -64,7 +85,7 @@ export interface AdminGovernancePanelProps {
   onRequireSignIn: () => void;
 }
 
-type AdminWorkspaceTab = "executive" | "rbac" | "triage" | "analytics" | "reports";
+type AdminWorkspaceTab = "executive" | "rbac" | "triage" | "analytics" | "reports" | "cloudflare";
 
 const SUBJECT_NAMES: Record<string, string> = {
   math: "Toán học",
@@ -165,6 +186,25 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
   // Analytics filters
   const [yearFilter, setYearFilter] = useState<string>("all");
 
+  // Printable Executive Report React Modal
+  const [showExecPrintModal, setShowExecPrintModal] = useState(false);
+
+  // Cloudflare Edge, Media Mirror, QR Invite & Embed SDK state
+  const [edgeSnapshot, setEdgeSnapshot] = useState<CloudflareEdgeSnapshot | null>(null);
+  const [edgeBusy, setEdgeBusy] = useState<string | null>(null);
+  const [mirroredSampleAssets, setMirroredSampleAssets] = useState<
+    Array<{ sourceUrl: string; r2Url: string; objectKey: string }>
+  >([]);
+  const [qrStudentCode, setQrStudentCode] = useState("HS12A01");
+  const [qrClassHash, setQrClassHash] = useState("ryo9xp");
+  const [qrStudentName, setQrStudentName] = useState("Nguyễn Minh Khôi");
+  const [qrTenantId, setQrTenantId] = useState("tks-national");
+  const [generatedQrInvite, setGeneratedQrInvite] = useState<QrInviteTokenPayload | null>(null);
+  const [embedTenantId, setEmbedTenantId] = useState("tks-national");
+  const [embedModule, setEmbedModule] = useState<EmbedWidgetConfig["module"]>("vnedu_parent");
+  const [embedTargetOrigin, setEmbedTargetOrigin] = useState("https://portal.truonghoc.edu.vn");
+  const [generatedEmbed, setGeneratedEmbed] = useState<EmbedWidgetConfig | null>(null);
+
   const actor: AdminActorContext | null = useMemo(() => {
     if (!uid || !isAdmin) return null;
     return {
@@ -185,6 +225,7 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
       subscribeAllParentReportsForAdmin(setAllReports),
       subscribeAdminAuditLogs(setAuditLogs),
     ];
+    fetchEdgeSnapshot().then(setEdgeSnapshot).catch(() => {});
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -589,105 +630,118 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
   };
 
   // =========================================================================
-  // EXECUTIVE REPORT EXPORTS (PRINTABLE A4 PDF + CSV)
+  // EXECUTIVE REPORT EXPORTS (REACT PRINTABLE A4 MODAL + CSV)
   // =========================================================================
   const handlePrintExecutiveReport = async () => {
-    if (typeof window === "undefined" || typeof document === "undefined") return;
-    const today = new Date().toLocaleDateString("vi-VN");
-    const html = `<!DOCTYPE html>
-<html lang="vi">
-<head>
-<meta charset="utf-8" />
-<title>Báo Cáo Điều Hành Giáo Dục - Toán Khai Sáng (${today})</title>
-<style>
-  @page { size: A4; margin: 16mm; }
-  body { font-family: "Times New Roman", Georgia, serif; color: #0f172a; font-size: 11.5pt; line-height: 1.45; }
-  h1 { font-size: 16pt; margin: 0 0 4pt; text-transform: uppercase; }
-  h2 { font-size: 12.5pt; margin: 14pt 0 6pt; border-bottom: 1px solid #cbd5e1; padding-bottom: 3pt; }
-  .meta { font-size: 10pt; color: #475569; margin-bottom: 12pt; }
-  .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8pt; margin-bottom: 12pt; }
-  .kpi-box { border: 1px solid #cbd5e1; padding: 8pt; border-radius: 4pt; }
-  .kpi-label { font-size: 9pt; color: #475569; }
-  .kpi-val { font-size: 14pt; font-weight: bold; margin-top: 2pt; }
-  table { width: 100%; border-collapse: collapse; margin-top: 6pt; font-size: 10pt; }
-  th, td { border: 1px solid #cbd5e1; padding: 5pt 6pt; text-align: left; }
-  th { background: #f1f5f9; font-weight: bold; }
-</style>
-</head>
-<body>
-  <h1>BÁO CÁO HIỆU QUẢ VẬN HÀNH &amp; HỌC THUẬT — TOÁN KHAI SÁNG</h1>
-  <div class="meta">Ngày xuất báo cáo: ${today} · Người lập: ${displayName} (${email || "Admin"}) · Nền tảng: toankhaisang.app</div>
-
-  <div class="kpi-grid">
-    <div class="kpi-box"><div class="kpi-label">Tổng tài khoản</div><div class="kpi-val">${metrics.totalUsers}</div><div>HS: ${metrics.studentCount} · GV: ${metrics.teacherCount} · TNV: ${metrics.volunteerCount}</div></div>
-    <div class="kpi-box"><div class="kpi-label">Kho câu hỏi hợp nhất</div><div class="kpi-val">${metrics.totalBankQuestions}</div><div>Cloud duyệt: ${metrics.cloudApproved} · Nháp: ${metrics.cloudDraft}</div></div>
-    <div class="kpi-box"><div class="kpi-label">Bài nộp &amp; Điểm TB</div><div class="kpi-val">${metrics.totalSubs} bài (${metrics.avgPlatformScore}/10)</div><div>Đã chốt: ${metrics.gradedSubs} · Chờ chấm: ${metrics.requestedSubs}</div></div>
-    <div class="kpi-box"><div class="kpi-label">SLA Hỗ trợ Đồng đẳng</div><div class="kpi-val">${metrics.ticketResolutionRate}%</div><div>Đang mở: ${metrics.openTickets} · Đánh giá: ${metrics.avgHelperRating}/5</div></div>
-  </div>
-
-  <h2>1. Ma trận Phủ sóng Ngân hàng Câu hỏi theo Môn &amp; Mức độ Bloom</h2>
-  <table>
-    <thead><tr><th>Môn học</th><th>Tổng câu</th><th>Phần I (MCQ)</th><th>Phần II (Đ/S)</th><th>Phần III (Ngắn)</th><th>Nhận biết</th><th>Thông hiểu</th><th>Vận dụng</th><th>VDC</th></tr></thead>
-    <tbody>
-      ${coverageMatrix
-        .map(
-          (r) =>
-            `<tr><td>${SUBJECT_NAMES[r.subjectId] || r.subjectId}</td><td>${r.total}</td><td>${r.mcq}</td><td>${r.tf}</td><td>${r.sa}</td><td>${r.nb}</td><td>${r.th}</td><td>${r.vd}</td><td>${r.vdc}</td></tr>`,
-        )
-        .join("")}
-    </tbody>
-  </table>
-
-  <h2>2. Hiệu suất Lớp học &amp; Kết nối Phụ huynh (${classroomRows.length} lớp)</h2>
-  <table>
-    <thead><tr><th>Tên lớp</th><th>Năm học · HK</th><th>Giáo viên</th><th>Sĩ số</th><th>Bài nộp</th><th>Đã chấm / Chờ</th><th>Điểm TB</th><th>Báo cáo PH</th></tr></thead>
-    <tbody>
-      ${classroomRows
-        .map(
-          (r) =>
-            `<tr><td>${r.classroom.name}</td><td>${r.classroom.academicYear} · ${r.classroom.semester}</td><td>${r.classroom.teacherName}</td><td>${r.classroom.memberCount}</td><td>${r.submissionsCount}</td><td>${r.gradedCount} / ${r.pendingCount}</td><td>${r.avgScore !== null ? r.avgScore : "—"}</td><td>${r.reportsCount}</td></tr>`,
-        )
-        .join("")}
-    </tbody>
-  </table>
-</body>
-</html>`;
-
-    const iframe = document.createElement("iframe");
-    iframe.style.position = "fixed";
-    iframe.style.right = "0";
-    iframe.style.bottom = "0";
-    iframe.style.width = "0";
-    iframe.style.height = "0";
-    iframe.style.border = "0";
-    iframe.setAttribute("aria-hidden", "true");
-    document.body.appendChild(iframe);
-
-    const docRef = iframe.contentDocument || iframe.contentWindow?.document;
-    if (docRef) {
-      docRef.open();
-      docRef.write(html);
-      docRef.close();
-      setTimeout(() => {
-        try {
-          iframe.contentWindow?.focus();
-          iframe.contentWindow?.print();
-        } finally {
-          setTimeout(() => {
-            if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-          }, 1500);
-        }
-      }, 350);
-    }
-
+    setShowExecPrintModal(true);
     if (actor) {
       await logAdminAction({
         actor,
         actionType: "report_export",
         targetType: "system",
         targetId: "executive-pdf",
-        summary: `Xuất Báo cáo Điều hành PDF tổng hợp (${metrics.totalUsers} users, ${classroomRows.length} lớp)`,
+        summary: `Mở Báo cáo Điều hành PDF tổng hợp (${metrics.totalUsers} users, ${classroomRows.length} lớp)`,
       }).catch(() => {});
+    }
+  };
+
+  const handleRefreshEdgeSnapshot = async () => {
+    setEdgeBusy("snapshot");
+    try {
+      const snap = await fetchEdgeSnapshot();
+      setEdgeSnapshot(snap);
+    } catch (err) {
+      setNotice({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không thể tải trạng thái Edge.",
+      });
+    } finally {
+      setEdgeBusy(null);
+    }
+  };
+
+  const handleSeedD1 = async () => {
+    setEdgeBusy("seed");
+    setNotice(null);
+    try {
+      const res = await triggerAdminSeedD1();
+      const snap = await fetchEdgeSnapshot().catch(() => null);
+      if (snap) setEdgeSnapshot(snap);
+      setNotice({ type: "ok", text: res.message });
+    } catch (err) {
+      setNotice({
+        type: "err",
+        text: err instanceof Error ? err.message : "Lỗi nạp dữ liệu D1.",
+      });
+    } finally {
+      setEdgeBusy(null);
+    }
+  };
+
+  const handleMirrorMediaR2 = async () => {
+    setEdgeBusy("mirror");
+    setNotice(null);
+    try {
+      const res = await triggerAdminMirrorMediaR2();
+      setMirroredSampleAssets(res.sampleAssets || []);
+      const snap = await fetchEdgeSnapshot().catch(() => null);
+      if (snap) setEdgeSnapshot(snap);
+      setNotice({ type: "ok", text: res.message });
+    } catch (err) {
+      setNotice({
+        type: "err",
+        text: err instanceof Error ? err.message : "Lỗi mirror media về R2.",
+      });
+    } finally {
+      setEdgeBusy(null);
+    }
+  };
+
+  const handleCreateQrInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEdgeBusy("qr");
+    setNotice(null);
+    try {
+      const invite = await createQrInviteToken({
+        tenantId: qrTenantId.trim() || "tks-national",
+        studentCode: qrStudentCode.trim().toUpperCase(),
+        classCodeHash: qrClassHash.trim().toLowerCase(),
+        studentName: qrStudentName.trim(),
+      });
+      setGeneratedQrInvite(invite);
+      setNotice({
+        type: "ok",
+        text: `Đã phát hành mã mời Zero-OTP cho học sinh ${invite.studentName} (${invite.studentCode}).`,
+      });
+    } catch (err) {
+      setNotice({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không thể tạo mã mời QR.",
+      });
+    } finally {
+      setEdgeBusy(null);
+    }
+  };
+
+  const handleGenerateEmbed = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEdgeBusy("embed");
+    setNotice(null);
+    try {
+      const cfg = await generateSignedEmbedConfig({
+        tenantId: embedTenantId.trim() || "tks-national",
+        module: embedModule,
+        targetOrigin: embedTargetOrigin.trim(),
+      });
+      setGeneratedEmbed(cfg);
+      setNotice({ type: "ok", text: "Đã ký token nhúng Embed SDK an toàn (hạn 7 ngày)." });
+    } catch (err) {
+      setNotice({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không thể tạo cấu hình nhúng.",
+      });
+    } finally {
+      setEdgeBusy(null);
     }
   };
 
@@ -799,8 +853,9 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 pb-20">
-      {/* Executive Header & Sub-Navigation */}
-      <section className="rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-4">
+      <div className={showExecPrintModal ? "print:hidden space-y-5" : "space-y-5"}>
+        {/* Executive Header & Sub-Navigation */}
+        <section className="rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-slate-900 dark:bg-blue-700 text-white">
@@ -859,6 +914,11 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
               id: "reports" as AdminWorkspaceTab,
               label: `Báo cáo & Nhật ký (${sortedAuditLogs.length})`,
               icon: ClipboardList,
+            },
+            {
+              id: "cloudflare" as AdminWorkspaceTab,
+              label: "Cloudflare & Live",
+              icon: Cloud,
             },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -1821,6 +1881,417 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
               </div>
             )}
           </section>
+        </div>
+      )}
+
+      {/* ===================================================================
+          6. WORKSPACE: HẠ TẦNG CLOUDFLARE D1/KV/R2, QR INVITE, EMBED SDK & LIVE
+      =================================================================== */}
+      {workspace === "cloudflare" && (
+        <div className="space-y-5">
+          {/* Snapshot KPIs */}
+          <section className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
+                  Hạ tầng Dữ liệu &amp; Media Cloudflare (D1 · KV · R2) &amp; Tối ưu Token AI
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Chế độ hiện tại:{" "}
+                  <strong className="font-mono text-blue-700 dark:text-blue-400">
+                    {edgeSnapshot?.mode === "cloudflare_worker"
+                      ? "Cloudflare Edge Worker"
+                      : "Edge Parity Local Store"}
+                  </strong>
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={edgeBusy !== null}
+                  onClick={handleRefreshEdgeSnapshot}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-xs font-bold cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Làm mới</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={edgeBusy !== null}
+                  onClick={handleSeedD1}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <Database className="h-3.5 w-3.5" />
+                  <span>{edgeBusy === "seed" ? "Đang nạp..." : "Nạp Seed vào D1"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={edgeBusy !== null}
+                  onClick={handleMirrorMediaR2}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <HardDrive className="h-3.5 w-3.5" />
+                  <span>
+                    {edgeBusy === "mirror" ? "Đang mirror..." : "Mirror Ảnh/Audio về R2"}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4 space-y-1">
+                <div className="text-slate-500 dark:text-slate-400 font-bold">
+                  Cloudflare D1 ({edgeSnapshot?.d1TablesReady ?? 16} bảng)
+                </div>
+                <div className="text-xl font-black font-mono tabular-nums">
+                  {edgeSnapshot?.examsCount ?? 0} đề · {edgeSnapshot?.questionsCount ?? 0} câu
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+                  {edgeSnapshot?.tenantsCount ?? 1} tenant · {edgeSnapshot?.learnersCount ?? 0} hồ sơ HS
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4 space-y-1">
+                <div className="text-slate-500 dark:text-slate-400 font-bold">
+                  Cloudflare R2 Media Mirror
+                </div>
+                <div className="text-xl font-black text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
+                  {edgeSnapshot?.mediaMirroredCount ?? 0} tệp đã lưu
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+                  Chờ mirror từ nguồn ngoài: {edgeSnapshot?.mediaExternalPendingCount ?? 0} URL
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4 space-y-1">
+                <div className="text-slate-500 dark:text-slate-400 font-bold">
+                  Cache Token AI 2 Tầng (KV/D1)
+                </div>
+                <div className="text-xl font-black text-indigo-700 dark:text-indigo-300 font-mono tabular-nums">
+                  {edgeSnapshot?.aiCache.totalHits ?? 0} lượt cache hit
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+                  Tiết kiệm ~{(edgeSnapshot?.aiCache.estimatedTokensSaved ?? 0).toLocaleString("vi-VN")} tokens
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4 space-y-1">
+                <div className="text-slate-500 dark:text-slate-400 font-bold">
+                  Lớp học Meet / Zoom Live
+                </div>
+                <div className="text-xl font-black text-blue-700 dark:text-blue-400 font-mono tabular-nums">
+                  {edgeSnapshot?.liveSessionsCount ?? 0} phòng học
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Google Workspace OAuth + Zoom URL
+                </div>
+              </div>
+            </div>
+
+            {mirroredSampleAssets.length > 0 && (
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/30 p-3 text-xs space-y-1.5">
+                <div className="font-extrabold text-emerald-900 dark:text-emerald-300">
+                  Các tài nguyên vừa mirror thành công về R2:
+                </div>
+                {mirroredSampleAssets.map((a, i) => (
+                  <div key={i} className="font-mono text-[11px] truncate">
+                    {a.objectKey} ← {a.sourceUrl}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-950 text-slate-100 p-4 text-[11px] font-mono space-y-1 overflow-x-auto">
+              <div className="text-emerald-400 font-bold">
+                # Lệnh triển khai Cloudflare Workers + D1 + R2 từ CLI:
+              </div>
+              <div>npx wrangler d1 create thuvientoankhaisang-db</div>
+              <div>npx wrangler d1 execute thuvientoankhaisang-db --file=./cloudflare/d1/schema.sql</div>
+              <div>node scripts/cloudflare-migrate.mjs --execute-d1</div>
+              <div>npx wrangler deploy --config cloudflare/wrangler.toml</div>
+            </div>
+          </section>
+
+          {/* Zero-OTP QR Invite & 3rd-party Embed SDK Generators */}
+          <section className="grid gap-5 lg:grid-cols-2">
+            <form
+              onSubmit={handleCreateQrInvite}
+              className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-3 text-xs"
+            >
+              <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+                <QrCode className="h-4 w-4 text-blue-700" />
+                <h3 className="text-sm font-extrabold">
+                  Phát hành Mã mời Phụ huynh Zero-OTP (Miễn phí SMS)
+                </h3>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold mb-1">Mã Học Sinh</label>
+                  <input
+                    required
+                    value={qrStudentCode}
+                    onChange={(e) => setQrStudentCode(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-2 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Mã Lớp (hashId)</label>
+                  <input
+                    required
+                    value={qrClassHash}
+                    onChange={(e) => setQrClassHash(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-2 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Họ tên học sinh</label>
+                  <input
+                    required
+                    value={qrStudentName}
+                    onChange={(e) => setQrStudentName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Tenant (Trường / Trung tâm)</label>
+                  <input
+                    value={qrTenantId}
+                    onChange={(e) => setQrTenantId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-2 font-mono"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={edgeBusy === "qr"}
+                className="w-full min-h-[40px] rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-extrabold cursor-pointer"
+              >
+                Tạo Mã mời Zero-OTP (Hiệu lực 72 giờ)
+              </button>
+
+              {generatedQrInvite && (
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/40 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-emerald-900 dark:text-emerald-300">
+                      Mã mời sẵn sàng gửi Zalo/Email cho Phụ huynh:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigator.clipboard?.writeText(generatedQrInvite.token)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 text-white px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" />
+                      <span>Sao chép</span>
+                    </button>
+                  </div>
+                  <div className="font-mono text-[11px] break-all bg-white dark:bg-slate-950 p-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                    {generatedQrInvite.token}
+                  </div>
+                </div>
+              )}
+            </form>
+
+            <form
+              onSubmit={handleGenerateEmbed}
+              className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-3 text-xs"
+            >
+              <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+                <Code2 className="h-4 w-4 text-indigo-700" />
+                <h3 className="text-sm font-extrabold">
+                  Sinh Mã Nhúng Webapp Bên Thứ 3 (Multi-Tenant Embed SDK)
+                </h3>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold mb-1">Tenant ID</label>
+                  <input
+                    required
+                    value={embedTenantId}
+                    onChange={(e) => setEmbedTenantId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-2 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Module nhúng</label>
+                  <select
+                    value={embedModule}
+                    onChange={(e) =>
+                      setEmbedModule(e.target.value as EmbedWidgetConfig["module"])
+                    }
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-2 font-bold"
+                  >
+                    <option value="vnedu_parent">Sổ Liên Lạc Phụ huynh</option>
+                    <option value="azota_exam">Kho Đề &amp; Thi Azota</option>
+                    <option value="live_classroom">Lớp học Trực tuyến</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold mb-1">Origin cho phép nhúng (HTTPS)</label>
+                <input
+                  value={embedTargetOrigin}
+                  onChange={(e) => setEmbedTargetOrigin(e.target.value)}
+                  placeholder="https://portal.truonghoc.edu.vn"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-2 font-mono"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={edgeBusy === "embed"}
+                className="w-full min-h-[40px] rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-extrabold cursor-pointer"
+              >
+                Ký HMAC Token &amp; Tạo Mã iframe Nhúng
+              </button>
+
+              {generatedEmbed && (
+                <div className="rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-950/30 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-indigo-900 dark:text-indigo-200">
+                      Đoạn mã HTML nhúng trực tiếp:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigator.clipboard?.writeText(
+                          buildEmbedSnippetHtml(generatedEmbed, window.location.origin),
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 text-white px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" />
+                      <span>Sao chép HTML</span>
+                    </button>
+                  </div>
+                  <pre className="font-mono text-[10px] overflow-x-auto bg-white dark:bg-slate-950 p-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                    {buildEmbedSnippetHtml(generatedEmbed, window.location.origin)}
+                  </pre>
+                </div>
+              )}
+            </form>
+          </section>
+
+          {/* System-wide Google Meet / Calendar / Zoom / Sheets / Drive */}
+          <LiveWorkspaceClassroomHub
+            tenantId="tks-national"
+            classroomId="cls-global-live"
+            classroomName="Hệ thống Lớp học Trực tuyến & Livestream Toàn trường"
+            canManage={true}
+            currentUser={{
+              uid,
+              displayName,
+            }}
+            sheetsExportData={{
+              spreadsheetTitle: `Toán Khai Sáng — Báo cáo Điều hành ${new Date().toLocaleDateString("vi-VN")}`,
+              sheetTitle: "LopHoc",
+              headers: [
+                "Mã lớp",
+                "Tên lớp",
+                "Năm học",
+                "Học kỳ",
+                "Giáo viên",
+                "Sĩ số",
+                "Bài nộp",
+                "Điểm TB",
+              ],
+              rows: classroomRows.map((r) => [
+                r.classroom.code,
+                r.classroom.name,
+                r.classroom.academicYear,
+                r.classroom.semester,
+                r.classroom.teacherName,
+                r.classroom.memberCount,
+                r.submissionsCount,
+                r.avgScore ?? 0,
+              ]),
+            }}
+            driveBackupData={{
+              filename: `toankhaisang-executive-snapshot-${new Date().toISOString().slice(0, 10)}.json`,
+              mimeType: "application/json",
+              content: JSON.stringify(
+                {
+                  exportedAt: new Date().toISOString(),
+                  metrics,
+                  edgeSnapshot,
+                },
+                null,
+                2,
+              ),
+            }}
+          />
+        </div>
+      )}
+      </div>
+
+      {/* Safe In-App React Printable Executive Report Modal */}
+      {showExecPrintModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 print:static print:bg-white print:p-0"
+        >
+          <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-200 bg-white text-slate-900 p-6 shadow-2xl space-y-5 print:max-h-none print:overflow-visible print:border-none print:shadow-none">
+            <div className="flex items-start justify-between border-b-2 border-blue-800 pb-3">
+              <div>
+                <h2 className="text-lg font-black uppercase text-blue-900">
+                  BÁO CÁO HIỆU QUẢ VẬN HÀNH &amp; HỌC THUẬT — TOÁN KHAI SÁNG
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Ngày lập: {new Date().toLocaleDateString("vi-VN")} · Người lập: {displayName} (
+                  {email || "Admin"})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowExecPrintModal(false)}
+                className="rounded-lg px-2.5 py-1 text-xs font-bold text-slate-500 hover:bg-slate-100 cursor-pointer print:hidden"
+              >
+                Đóng
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="rounded-xl border border-slate-300 p-3">
+                <div className="text-slate-500">Tổng tài khoản</div>
+                <div className="text-lg font-black font-mono tabular-nums">{metrics.totalUsers}</div>
+              </div>
+              <div className="rounded-xl border border-slate-300 p-3">
+                <div className="text-slate-500">Kho câu hỏi</div>
+                <div className="text-lg font-black font-mono tabular-nums">
+                  {metrics.totalBankQuestions}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-300 p-3">
+                <div className="text-slate-500">Bài nộp / Điểm TB</div>
+                <div className="text-lg font-black font-mono tabular-nums">
+                  {metrics.totalSubs} ({metrics.avgPlatformScore}/10)
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-300 p-3">
+                <div className="text-slate-500">SLA Hỗ trợ</div>
+                <div className="text-lg font-black font-mono tabular-nums">
+                  {metrics.ticketResolutionRate}%
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-3 print:hidden">
+              <button
+                type="button"
+                onClick={() => setShowExecPrintModal(false)}
+                className="min-h-[40px] rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="min-h-[40px] rounded-xl bg-blue-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-blue-800 cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <Printer className="h-4 w-4" />
+                <span>In / Lưu PDF</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

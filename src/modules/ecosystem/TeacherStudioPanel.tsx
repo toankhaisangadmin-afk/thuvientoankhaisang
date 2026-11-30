@@ -2,17 +2,25 @@ import React, { useMemo, useState } from "react";
 import {
   Award,
   BookCheck,
+  BookOpen,
   CheckCircle2,
   ClipboardCheck,
+  CloudUpload,
   Eye,
   FileDown,
+  FileSpreadsheet,
   FileText,
+  FolderOpen,
+  GraduationCap,
   Layers,
+  Link2,
   LogIn,
   Plus,
   Printer,
+  RefreshCw,
   Search,
   Send,
+  ShieldAlert,
   Sparkles,
   Wand2,
   X,
@@ -41,6 +49,26 @@ import {
   saveQuestionToCanonicalBank,
   createClassAssignment,
 } from "../../services/firestoreEcosystem";
+import {
+  connectGoogleWorkspacePopup,
+  getWorkspaceAccessToken,
+} from "../../lib/firebase";
+import {
+  createGoogleClassroomCourseWork,
+  createGoogleDocReport,
+  createGoogleFormQuiz,
+  ensureDriveFolder,
+  listGoogleClassroomCourses,
+  listGoogleClassroomStudents,
+  listRecentWorkspaceFiles,
+  moveDriveFileToFolder,
+  parseExamQuestionsFromText,
+  readGoogleDocFull,
+  type GoogleClassroomCourse,
+  type GoogleClassroomStudent,
+  type ParsedExamQuestionDraft,
+  type WorkspaceDriveFile,
+} from "../../services/googleWorkspace";
 
 export interface TeacherStudioPanelProps {
   uid: string | null;
@@ -50,6 +78,7 @@ export interface TeacherStudioPanelProps {
   teacherClassrooms: ClassroomDoc[];
   onRequireSignIn: () => void;
   onNavigateToClassrooms?: () => void;
+  onOpenHandbook?: () => void;
 }
 
 const FORMAT_LABELS: Record<ExamQuestionFormat, string> = {
@@ -182,6 +211,7 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
   teacherClassrooms,
   onRequireSignIn,
   onNavigateToClassrooms,
+  onOpenHandbook,
 }) => {
   const validSeeds = useMemo(
     () => seedQuestions.filter((q) => isValidQuestionContent(q)),
@@ -191,6 +221,7 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
   const [searchKw, setSearchKw] = useState("");
   const [filterSubject, setFilterSubject] = useState<string>("all");
   const [filterSource, setFilterSource] = useState<"all" | "approved" | "draft" | "seed">("all");
+  const [filterFormat, setFilterFormat] = useState<"all" | ExamQuestionFormat>("all");
 
   const [draft, setDraft] = useState<CanonicalQuestionDoc>(() =>
     createEmptyDraft(uid || "guest", displayName || "Giáo viên"),
@@ -226,6 +257,42 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
   const [isAssigning, setIsAssigning] = useState(false);
   const [showExamPreview, setShowExamPreview] = useState(false);
 
+  // Google Workspace Bridge State (RAM-only token)
+  const [workspaceConnected, setWorkspaceConnected] = useState<boolean>(() =>
+    Boolean(getWorkspaceAccessToken()),
+  );
+  const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [workspaceResultLink, setWorkspaceResultLink] = useState<{
+    label: string;
+    url: string;
+  } | null>(null);
+
+  // Google Docs Importer Modal
+  const [showDocsImportModal, setShowDocsImportModal] = useState(false);
+  const [driveDocsList, setDriveDocsList] = useState<WorkspaceDriveFile[]>([]);
+  const [docIdInput, setDocIdInput] = useState("");
+  const [parsedDocTitle, setParsedDocTitle] = useState("");
+  const [parsedDrafts, setParsedDrafts] = useState<ParsedExamQuestionDraft[]>([]);
+  const [selectedParsedIdx, setSelectedParsedIdx] = useState<number[]>([]);
+
+  // Publish to Google Classroom Drawer/Modal
+  const [showClassroomPublishModal, setShowClassroomPublishModal] = useState(false);
+  const [gcCourses, setGcCourses] = useState<GoogleClassroomCourse[]>([]);
+  const [selectedGcCourseId, setSelectedGcCourseId] = useState("");
+  const [gcStudents, setGcStudents] = useState<GoogleClassroomStudent[]>([]);
+  const [gcAssigneeMode, setGcAssigneeMode] = useState<"ALL_STUDENTS" | "INDIVIDUAL_STUDENTS">(
+    "ALL_STUDENTS",
+  );
+  const [gcSelectedStudentIds, setGcSelectedStudentIds] = useState<string[]>([]);
+  const [gcAttachFormUrl, setGcAttachFormUrl] = useState("");
+
+  // Mandatory Explicit Confirmation Dialog for Mutating Google Workspace APIs
+  const [pendingWorkspaceConfirm, setPendingWorkspaceConfirm] = useState<{
+    title: string;
+    detail: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+
   const combinedWarehouse = useMemo(() => {
     const bankMap = new Map<string, CanonicalQuestionDoc>();
     for (const q of canonicalQuestions) {
@@ -246,6 +313,7 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
     return items.filter(({ question, origin }) => {
       if (filterSource !== "all" && origin !== filterSource) return false;
       if (filterSubject !== "all" && question.subjectId !== filterSubject) return false;
+      if (filterFormat !== "all" && (question.format || "mcq") !== filterFormat) return false;
       if (searchKw.trim()) {
         const kw = searchKw.trim().toLowerCase();
         const hay = `${question.content} ${question.chapter || ""} ${question.topic || ""} ${question.questionCategory || ""}`.toLowerCase();
@@ -253,7 +321,7 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
       }
       return true;
     });
-  }, [canonicalQuestions, validSeeds, filterSource, filterSubject, searchKw]);
+  }, [canonicalQuestions, validSeeds, filterSource, filterSubject, filterFormat, searchKw]);
 
   const curatedQuestionsList = useMemo(() => {
     const map = new Map<string, MultipleChoiceQuestion>();
@@ -263,6 +331,21 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
       .map((id) => map.get(id))
       .filter((x): x is MultipleChoiceQuestion => Boolean(x));
   }, [selectedIdsForExam, validSeeds, canonicalQuestions]);
+
+  // BGD 2025-2026 Matrix Breakdown (12 MCQ · 4 True/False · 6 Short Answer = 10.0 pts)
+  const bgdMatrixStats = useMemo(() => {
+    const mcqCount = curatedQuestionsList.filter((q) => (q.format || "mcq") === "mcq").length;
+    const tfCount = curatedQuestionsList.filter((q) => q.format === "true_false").length;
+    const shortCount = curatedQuestionsList.filter((q) => q.format === "short_answer").length;
+    const projectedPoints = Number((mcqCount * 0.25 + tfCount * 1.0 + shortCount * 0.5).toFixed(2));
+    return {
+      mcqCount,
+      tfCount,
+      shortCount,
+      projectedPoints,
+      isCompleteBgd: mcqCount === 12 && tfCount === 4 && shortCount === 6,
+    };
+  }, [curatedQuestionsList]);
 
   if (!uid) {
     return (
@@ -529,41 +612,534 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
   const approvedCount = canonicalQuestions.filter((q) => q.approvalStatus === "approved").length;
   const draftCount = canonicalQuestions.filter((q) => q.approvalStatus !== "approved").length;
 
+  const ensureWorkspaceReady = async (): Promise<string | null> => {
+    const existing = getWorkspaceAccessToken();
+    if (existing) {
+      setWorkspaceConnected(true);
+      return existing;
+    }
+    const res = await connectGoogleWorkspacePopup();
+    setWorkspaceConnected(Boolean(res.accessToken));
+    return res.accessToken || null;
+  };
+
+  const handleAutoPickBgdMatrix = () => {
+    const pool = combinedWarehouse.map((item) => item.question);
+    const pickedMcq = pool.filter((q) => (q.format || "mcq") === "mcq").slice(0, 12);
+    const pickedTf = pool.filter((q) => q.format === "true_false").slice(0, 4);
+    const pickedShort = pool.filter((q) => q.format === "short_answer").slice(0, 6);
+    const ids = [...pickedMcq, ...pickedTf, ...pickedShort].map((q) => q.id);
+    if (ids.length === 0) {
+      setStatusMessage({
+        type: "err",
+        text: "Không tìm thấy câu hỏi phù hợp trong bộ lọc hiện tại. Hãy chuyển bộ lọc về 'Tất cả'.",
+      });
+      return;
+    }
+    setSelectedIdsForExam(ids);
+    setAssignDuration(90);
+    if (examTitle.includes("chuyên đề")) {
+      setExamTitle("Đề thi thử Tốt nghiệp THPT Chuẩn BGD 2025–2026 (12–4–6)");
+    }
+    setStatusMessage({
+      type: "ok",
+      text: `Đã tự động chọn ${pickedMcq.length}/12 câu Phần I, ${pickedTf.length}/4 câu Phần II Đúng/Sai và ${pickedShort.length}/6 câu Phần III Trả lời ngắn (thời lượng 90 phút).`,
+    });
+  };
+
+  const handleOpenDocsImporter = async () => {
+    setShowDocsImportModal(true);
+    setStatusMessage(null);
+    if (getWorkspaceAccessToken()) {
+      try {
+        setWorkspaceBusy(true);
+        const docs = await listRecentWorkspaceFiles(
+          undefined,
+          "application/vnd.google-apps.document",
+        );
+        setDriveDocsList(docs);
+      } catch (err) {
+        setStatusMessage({
+          type: "err",
+          text: err instanceof Error ? err.message : "Không thể tải danh sách Google Docs.",
+        });
+      } finally {
+        setWorkspaceBusy(false);
+      }
+    }
+  };
+
+  const handleReadAndParseGoogleDoc = async (docId: string) => {
+    const cleanId = docId.trim();
+    if (!cleanId) {
+      setStatusMessage({ type: "err", text: "Vui lòng chọn hoặc nhập Document ID." });
+      return;
+    }
+    setWorkspaceBusy(true);
+    setStatusMessage(null);
+    try {
+      const token = await ensureWorkspaceReady();
+      if (!token) throw new Error("Chưa kết nối Google Workspace.");
+      const res = await readGoogleDocFull(cleanId, token);
+      const parsed = parseExamQuestionsFromText(res.fullText);
+      setParsedDocTitle(res.title);
+      setParsedDrafts(parsed);
+      setSelectedParsedIdx(parsed.map((_, i) => i));
+      if (parsed.length === 0) {
+        setStatusMessage({
+          type: "err",
+          text: `Đã đọc file "${res.title}" nhưng chưa nhận diện được mẫu 'Câu 1:', 'Câu 2:'. Hãy xem Cẩm nang cách định dạng file Docs.`,
+        });
+      }
+    } catch (err) {
+      setStatusMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không thể đọc Google Doc.",
+      });
+    } finally {
+      setWorkspaceBusy(false);
+    }
+  };
+
+  const handleImportParsedDraftsToBank = async () => {
+    const chosen = selectedParsedIdx.map((i) => parsedDrafts[i]).filter(Boolean);
+    if (chosen.length === 0) return;
+    setWorkspaceBusy(true);
+    try {
+      const importedIds: string[] = [];
+      for (const item of chosen) {
+        const savedId = await saveQuestionToCanonicalBank({
+          id: generateShortId("qdoc"),
+          authorId: uid,
+          authorName: displayName,
+          subjectId: draft.subjectId || "math",
+          topicId: draft.topicId || "general",
+          trackIds: ["track-thpt-qg"],
+          format: item.format,
+          questionType: "calculation",
+          difficulty: "thong_hieu",
+          grade: draft.grade || "GRADE_12",
+          chapter: parsedDocTitle || draft.chapter || "Nhập từ Google Docs",
+          topic: parsedDocTitle || "Đề Google Docs",
+          questionCategory: "Câu hỏi nhập từ Google Docs",
+          crossTopics: [],
+          parentQuestionId: "",
+          content: item.content,
+          options: item.options,
+          correctOptionId: item.correctOptionId,
+          statements: item.statements,
+          shortAnswerValue: item.shortAnswerValue,
+          explanation: item.explanation || "Nhập tự động từ Google Docs.",
+          structuredExplanation: {
+            givenInfo: "",
+            conceptHint: "",
+            stepByStep: item.explanation || "Kiểm tra lại lời giải chuẩn trước khi phê duyệt.",
+            commonTrap: "",
+          },
+          approvalStatus: "draft",
+          approvedBy: "",
+        });
+        importedIds.push(savedId);
+      }
+      setSelectedIdsForExam((prev) => [...importedIds, ...prev]);
+      setShowDocsImportModal(false);
+      setParsedDrafts([]);
+      setStatusMessage({
+        type: "ok",
+        text: `Đã nhập ${importedIds.length} câu hỏi từ "${parsedDocTitle}" vào Bản nháp Cloud & tự động thêm vào Giỏ đề!`,
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Lỗi khi lưu câu hỏi nhập từ Docs.",
+      });
+    } finally {
+      setWorkspaceBusy(false);
+    }
+  };
+
+  const requestExportExamToGoogleDocs = () => {
+    if (curatedQuestionsList.length === 0) return;
+    setPendingWorkspaceConfirm({
+      title: "Xác nhận xuất Đề thi + Đáp án lên Google Docs & Drive",
+      detail: `Hệ thống sẽ tạo 1 tài liệu Google Docs mới gồm ${curatedQuestionsList.length} câu hỏi chuẩn 3 phần BGD kèm đáp án chi tiết, đồng thời đặt vào thư mục "Toán Khai Sáng / Kho Đề" trên Google Drive của bạn.`,
+      onConfirm: async () => {
+        const token = await ensureWorkspaceReady();
+        if (!token) throw new Error("Chưa kết nối Google Workspace.");
+        const rootFolder = await ensureDriveFolder("Toán Khai Sáng", undefined, token);
+        const bankFolder = await ensureDriveFolder("Kho Đề", rootFolder.folderId, token);
+
+        const sections: Array<{ heading: string; body: string }> = [
+          {
+            heading: `THÔNG TIN ĐỀ THI · CHUẨN BỘ GD&ĐT 2025–2026`,
+            body: `Tên đề: ${examTitle}\nGiáo viên biên soạn: ${displayName}\nSố câu: ${curatedQuestionsList.length} (Phần I: ${bgdMatrixStats.mcqCount}/12 · Phần II: ${bgdMatrixStats.tfCount}/4 · Phần III: ${bgdMatrixStats.shortCount}/6)\nThời lượng: ${assignDuration} phút · Thang điểm dự kiến: ${bgdMatrixStats.projectedPoints}/10`,
+          },
+        ];
+
+        (["mcq", "true_false", "short_answer"] as ExamQuestionFormat[]).forEach((fmt) => {
+          const group = curatedQuestionsList.filter((q) => (q.format || "mcq") === fmt);
+          if (group.length === 0) return;
+          const bodyLines = group.map((q, idx) => {
+            if (fmt === "mcq") {
+              const opts = (q.options || []).map((o) => `${o.id}. ${o.text}`).join("\n");
+              return `Câu ${idx + 1}: ${q.content}\n${opts}`;
+            }
+            if (fmt === "true_false") {
+              const sts = (q.statements || []).map((s) => `${s.id}) ${s.text}`).join("\n");
+              return `Câu ${idx + 1}: ${q.content}\n${sts}`;
+            }
+            return `Câu ${idx + 1}: ${q.content}\nĐáp số: ..................`;
+          });
+          sections.push({
+            heading: FORMAT_LABELS[fmt].toUpperCase(),
+            body: bodyLines.join("\n\n"),
+          });
+        });
+
+        const keyLines = curatedQuestionsList.map((q, idx) => {
+          const fmt = q.format || "mcq";
+          const ans =
+            fmt === "mcq"
+              ? q.correctOptionId || "A"
+              : fmt === "true_false"
+                ? (q.statements || []).map((s) => `${s.id}:${s.isTrue ? "Đ" : "S"}`).join(" ")
+                : q.shortAnswerValue || "";
+          return `Câu ${idx + 1} (${fmt}): Đáp án ${ans}\nGiải thích: ${
+            q.structuredExplanation?.stepByStep || q.explanation || ""
+          }`;
+        });
+        sections.push({
+          heading: "BẢNG ĐÁP ÁN & HƯỚNG DẪN GIẢI CHI TIẾT",
+          body: keyLines.join("\n\n"),
+        });
+
+        const created = await createGoogleDocReport({ title: examTitle, sections }, token);
+        await moveDriveFileToFolder(created.documentId, bankFolder.folderId, token);
+        setWorkspaceResultLink({
+          label: "Mở đề trên Google Docs (Kho Đề Drive)",
+          url: created.documentUrl,
+        });
+        setStatusMessage({
+          type: "ok",
+          text: `Đã lưu thành công đề "${examTitle}" vào Google Drive / Toán Khai Sáng / Kho Đề!`,
+        });
+      },
+    });
+  };
+
+  const requestExportExamToGoogleForms = () => {
+    if (curatedQuestionsList.length === 0) return;
+    const quizItems = curatedQuestionsList.map((q, idx) => {
+      const fmt = q.format || "mcq";
+      if (fmt === "mcq") {
+        const opts = (q.options || []).map((o) => `${o.id}. ${o.text}`);
+        const cIdx = ["A", "B", "C", "D"].indexOf(q.correctOptionId || "A");
+        return {
+          prompt: `Câu ${idx + 1} [Phần I]: ${q.content}`,
+          options: opts,
+          correctIndex: cIdx >= 0 ? cIdx : 0,
+        };
+      }
+      if (fmt === "true_false") {
+        const summary = (q.statements || []).map((s) => `${s.id}) ${s.text}`).join(" | ");
+        return {
+          prompt: `Câu ${idx + 1} [Phần II Đúng/Sai - Chọn số ý Đúng]: ${q.content} (${summary})`,
+          options: ["Đúng 4 ý (1.0đ)", "Đúng 3 ý (0.5đ)", "Đúng 2 ý (0.25đ)", "Đúng 0-1 ý"],
+          correctIndex: 0,
+        };
+      }
+      const correctAns = q.shortAnswerValue || "0";
+      return {
+        prompt: `Câu ${idx + 1} [Phần III Trả lời ngắn]: ${q.content}`,
+        options: [correctAns, `${correctAns} (khác dấu)`, "Đáp số khác", "Chưa xác định"],
+        correctIndex: 0,
+      };
+    });
+
+    setPendingWorkspaceConfirm({
+      title: "Xác nhận tạo Google Forms Quiz tự chấm",
+      detail: `Hệ thống sẽ khởi tạo 1 biểu mẫu Google Forms ở chế độ Quiz gồm ${quizItems.length} câu hỏi và lưu vào Google Drive của bạn.`,
+      onConfirm: async () => {
+        const token = await ensureWorkspaceReady();
+        if (!token) throw new Error("Chưa kết nối Google Workspace.");
+        const created = await createGoogleFormQuiz(
+          {
+            title: examTitle,
+            description: `Đề thi Toán Khai Sáng (${curatedQuestionsList.length} câu · ${assignDuration} phút) · GV: ${displayName}`,
+            isQuiz: true,
+            questions: quizItems,
+          },
+          token,
+        );
+        setGcAttachFormUrl(created.responderUri);
+        setWorkspaceResultLink({
+          label: "Mở biểu mẫu Quiz Google Forms",
+          url: created.editUrl,
+        });
+        setStatusMessage({
+          type: "ok",
+          text: `Đã tạo Google Forms Quiz (${quizItems.length} câu)! Bạn có thể gửi link cho học sinh hoặc đính kèm lên Google Classroom.`,
+        });
+      },
+    });
+  };
+
+  const handleOpenClassroomPublisher = async () => {
+    setShowClassroomPublishModal(true);
+    setStatusMessage(null);
+    try {
+      setWorkspaceBusy(true);
+      const token = await ensureWorkspaceReady();
+      if (!token) return;
+      const courses = await listGoogleClassroomCourses(token);
+      setGcCourses(courses);
+      if (courses.length > 0 && !selectedGcCourseId) {
+        const firstId = courses[0].id;
+        setSelectedGcCourseId(firstId);
+        const students = await listGoogleClassroomStudents(firstId, token);
+        setGcStudents(students);
+      }
+    } catch (err) {
+      setStatusMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không thể tải lớp từ Google Classroom.",
+      });
+    } finally {
+      setWorkspaceBusy(false);
+    }
+  };
+
+  const handleSelectGcCourseInStudio = async (courseId: string) => {
+    setSelectedGcCourseId(courseId);
+    setGcSelectedStudentIds([]);
+    if (!courseId) return;
+    try {
+      setWorkspaceBusy(true);
+      const students = await listGoogleClassroomStudents(courseId);
+      setGcStudents(students);
+    } catch {
+      setGcStudents([]);
+    } finally {
+      setWorkspaceBusy(false);
+    }
+  };
+
+  const requestPublishToGoogleClassroom = () => {
+    const course = gcCourses.find((c) => c.id === selectedGcCourseId);
+    if (!course) {
+      setStatusMessage({ type: "err", text: "Vui lòng chọn 1 lớp Google Classroom." });
+      return;
+    }
+    if (gcAssigneeMode === "INDIVIDUAL_STUDENTS" && gcSelectedStudentIds.length === 0) {
+      setStatusMessage({
+        type: "err",
+        text: "Vui lòng tích chọn ít nhất 1 học sinh để giao bài cá nhân hóa.",
+      });
+      return;
+    }
+    const targetDesc =
+      gcAssigneeMode === "INDIVIDUAL_STUDENTS"
+        ? `${gcSelectedStudentIds.length} học sinh đã chọn`
+        : "Toàn bộ học sinh trong lớp";
+    const originUrl = typeof window !== "undefined" ? window.location.origin : "https://toankhaisang.app";
+    const attachUrl = gcAttachFormUrl.trim() || `${originUrl}/?embed=azota_exam`;
+
+    setPendingWorkspaceConfirm({
+      title: "Xác nhận Phát đề lên Google Classroom",
+      detail: `Hệ thống sẽ đăng bài tập "${examTitle}" (thang 10 điểm) lên lớp "${course.name}" giao cho ${targetDesc}.`,
+      onConfirm: async () => {
+        const token = await ensureWorkspaceReady();
+        if (!token) throw new Error("Chưa kết nối Google Workspace.");
+        const res = await createGoogleClassroomCourseWork(
+          {
+            courseId: course.id,
+            title: examTitle,
+            description: `Đề kiểm tra ${curatedQuestionsList.length} câu (${assignDuration} phút) chuẩn Bộ GD&ĐT 2025–2026 từ Toán Khai Sáng.\nPhần I: ${bgdMatrixStats.mcqCount} câu | Phần II Đ/S: ${bgdMatrixStats.tfCount} câu | Phần III TLN: ${bgdMatrixStats.shortCount} câu.`,
+            linkUrl: attachUrl,
+            maxPoints: 10,
+            assigneeMode: gcAssigneeMode,
+            studentIds: gcAssigneeMode === "INDIVIDUAL_STUDENTS" ? gcSelectedStudentIds : undefined,
+          },
+          token,
+        );
+        setShowClassroomPublishModal(false);
+        setWorkspaceResultLink({
+          label: "Mở bài tập vừa đăng trên Google Classroom",
+          url: res.alternateLink,
+        });
+        setStatusMessage({
+          type: "ok",
+          text: `Đã phát đề "${examTitle}" lên Google Classroom (${course.name}) thành công! Bài tập này hỗ trợ đẩy điểm ngược 2 chiều.`,
+        });
+      },
+    });
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 pt-5">
-      {/* Header Metrics */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5">
+      {/* Header Metrics + Workspace Quick Connect */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 rounded-md bg-blue-50 px-2.5 py-1 text-[11px] font-extrabold text-blue-800">
+            <div className="inline-flex items-center gap-1.5 rounded-md bg-blue-50 dark:bg-blue-950/60 px-2.5 py-1 text-[11px] font-extrabold text-blue-800 dark:text-blue-200">
               <Wand2 className="h-3.5 w-3.5" />
-              <span>TRỤ CỘT 1 · XƯỞNG BIÊN SOẠN &amp; KHO ĐÁP ÁN CHUẨN</span>
+              <span>TRỤ CỘT 1 · XƯỞNG BIÊN SOẠN CHUẨN BGD 2025–2026 &amp; WORKSPACE</span>
             </div>
-            <h1 className="text-xl font-extrabold text-slate-900">
-              Chuẩn hóa tư liệu, Tái tạo câu hỏi &amp; Giao đề cá nhân hóa
+            <h1 className="text-xl font-extrabold text-slate-900 dark:text-slate-100">
+              Chuẩn hóa tư liệu, Tái tạo câu hỏi &amp; Giao đề đa kênh
             </h1>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5 text-center">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2">
-              <div className="text-[11px] font-bold text-slate-500">Đã duyệt chuẩn</div>
-              <div className="font-mono text-lg font-extrabold text-emerald-700">
-                {approvedCount}
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenHandbook && (
+              <button
+                type="button"
+                onClick={onOpenHandbook}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-50 cursor-pointer"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-blue-600" />
+                <span>Cẩm nang GV</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleOpenDocsImporter}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-extrabold text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>Nhập từ Google Docs</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await ensureWorkspaceReady();
+                  setStatusMessage({
+                    type: "ok",
+                    text: "Đã kết nối Google Workspace trong RAM phiên hiện tại!",
+                  });
+                } catch (err) {
+                  setStatusMessage({
+                    type: "err",
+                    text: err instanceof Error ? err.message : "Chưa kết nối được Workspace.",
+                  });
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold cursor-pointer ${
+                workspaceConnected
+                  ? "border border-emerald-300 bg-emerald-50 text-emerald-900"
+                  : "bg-slate-900 text-white hover:bg-slate-800"
+              }`}
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              <span>{workspaceConnected ? "Workspace Đã kết nối" : "Kết nối Workspace"}</span>
+            </button>
+
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5">
+                <div className="text-[10px] font-bold text-slate-500">Đã duyệt</div>
+                <div className="font-mono text-base font-extrabold text-emerald-700">
+                  {approvedCount}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5">
+                <div className="text-[10px] font-bold text-slate-500">Bản nháp</div>
+                <div className="font-mono text-base font-extrabold text-amber-600">{draftCount}</div>
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5">
+                <div className="text-[10px] font-bold text-slate-500">Trong đề</div>
+                <div className="font-mono text-base font-extrabold text-blue-700">
+                  {selectedIdsForExam.length}
+                </div>
               </div>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2">
-              <div className="text-[11px] font-bold text-slate-500">Bản nháp GV</div>
-              <div className="font-mono text-lg font-extrabold text-amber-600">{draftCount}</div>
+          </div>
+        </div>
+
+        {/* BGD 2025-2026 Matrix Progress Tracker Bar */}
+        <div className="rounded-2xl border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-slate-800/70 p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-extrabold text-blue-950 dark:text-blue-200">
+              <Award className="h-4 w-4 text-blue-700" />
+              <span>
+                Ma trận Đề thi Chuẩn Bộ GD&amp;ĐT 2025–2026 (12 – 4 – 6 · Thang 10 điểm)
+              </span>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2">
-              <div className="text-[11px] font-bold text-slate-500">Câu trong đề</div>
-              <div className="font-mono text-lg font-extrabold text-blue-700">
-                {selectedIdsForExam.length}
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedIdsForExam.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedIdsForExam([])}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Xóa giỏ ({selectedIdsForExam.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleAutoPickBgdMatrix}
+                className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-3 py-1 text-[11px] font-extrabold text-white hover:bg-blue-800 cursor-pointer"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>Tự động nạp khung 12–4–6</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid gap-2 sm:grid-cols-4 text-xs">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2">
+              <div className="text-[10px] font-bold text-slate-500">Phần I · Trắc nghiệm 4PA</div>
+              <div className="font-mono text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                {bgdMatrixStats.mcqCount} / 12 câu{" "}
+                <span className="text-[11px] text-blue-700">(0,25đ/câu)</span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2">
+              <div className="text-[10px] font-bold text-slate-500">Phần II · Đúng/Sai lũy tiến</div>
+              <div className="font-mono text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                {bgdMatrixStats.tfCount} / 4 câu{" "}
+                <span className="text-[11px] text-indigo-700">(0,1→1,0đ)</span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2">
+              <div className="text-[10px] font-bold text-slate-500">Phần III · Trả lời ngắn</div>
+              <div className="font-mono text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                {bgdMatrixStats.shortCount} / 6 câu{" "}
+                <span className="text-[11px] text-emerald-700">(0,5đ/câu)</span>
+              </div>
+            </div>
+            <div
+              className={`rounded-xl border px-3 py-2 ${
+                bgdMatrixStats.isCompleteBgd
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+                  : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              }`}
+            >
+              <div className="text-[10px] font-bold text-slate-500">Tổng điểm dự kiến</div>
+              <div className="font-mono text-sm font-extrabold">
+                {bgdMatrixStats.projectedPoints} / 10,0 điểm{" "}
+                {bgdMatrixStats.isCompleteBgd && (
+                  <span className="text-[10px] text-emerald-700">✓ Đủ chuẩn</span>
+                )}
               </div>
             </div>
           </div>
         </div>
       </section>
+
+      {workspaceResultLink && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-bold text-blue-900 flex items-center justify-between gap-2">
+          <span>Thao tác Google Workspace thành công!</span>
+          <a
+            href={workspaceResultLink.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 underline text-blue-800"
+          >
+            <span>{workspaceResultLink.label}</span>
+          </a>
+        </div>
+      )}
 
       {statusMessage && (
         <div
@@ -603,8 +1179,8 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
             </button>
           </div>
 
-          <div className="grid gap-2 sm:grid-cols-2">
-            <div className="relative sm:col-span-2">
+          <div className="grid gap-2 sm:grid-cols-3">
+            <div className="relative sm:col-span-3">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
               <input
                 value={searchKw}
@@ -616,9 +1192,9 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
             <select
               value={filterSubject}
               onChange={(e) => setFilterSubject(e.target.value)}
-              className="rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700"
+              className="rounded-xl border border-slate-200 px-2 py-2 text-xs font-semibold text-slate-700"
             >
-              <option value="all">Tất cả môn học</option>
+              <option value="all">Môn học: Tất cả</option>
               <option value="math">Toán học</option>
               <option value="physics">Vật Lý</option>
               <option value="chemistry">Hóa học</option>
@@ -626,16 +1202,28 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
               <option value="english">Tiếng Anh</option>
             </select>
             <select
+              value={filterFormat}
+              onChange={(e) =>
+                setFilterFormat(e.target.value as "all" | ExamQuestionFormat)
+              }
+              className="rounded-xl border border-slate-200 px-2 py-2 text-xs font-semibold text-slate-700"
+            >
+              <option value="all">Phần: Tất cả</option>
+              <option value="mcq">Phần I (TN 4PA)</option>
+              <option value="true_false">Phần II (Đúng/Sai)</option>
+              <option value="short_answer">Phần III (TL Ngắn)</option>
+            </select>
+            <select
               value={filterSource}
               onChange={(e) =>
                 setFilterSource(e.target.value as "all" | "approved" | "draft" | "seed")
               }
-              className="rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700"
+              className="rounded-xl border border-slate-200 px-2 py-2 text-xs font-semibold text-slate-700"
             >
-              <option value="all">Tất cả nguồn</option>
+              <option value="all">Nguồn: Tất cả</option>
               <option value="approved">Đã duyệt chuẩn</option>
               <option value="draft">Bản nháp của tôi</option>
-              <option value="seed">Kho đề chuẩn Khai Sáng</option>
+              <option value="seed">Kho Khai Sáng</option>
             </select>
           </div>
 
@@ -1209,12 +1797,12 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
                   Đóng gói Đề Thi ({curatedQuestionsList.length} câu đã chọn) &amp; Giao cho Lớp
                 </span>
               </h3>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
                   disabled={curatedQuestionsList.length === 0}
                   onClick={() => setShowExamPreview(true)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
                 >
                   <Eye className="h-3.5 w-3.5" />
                   <span>Xem trước đề</span>
@@ -1223,19 +1811,46 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
                   type="button"
                   disabled={curatedQuestionsList.length === 0}
                   onClick={() => downloadExamAsWordFile(examTitle, curatedQuestionsList, true)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
                 >
                   <FileDown className="h-3.5 w-3.5 text-blue-700" />
-                  <span>Tải Word (.doc)</span>
+                  <span>Word (.doc)</span>
                 </button>
                 <button
                   type="button"
                   disabled={curatedQuestionsList.length === 0}
                   onClick={() => openExamPrintablePdfWindow(examTitle, curatedQuestionsList, true)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
                 >
                   <Printer className="h-3.5 w-3.5 text-emerald-700" />
-                  <span>In PDF A4</span>
+                  <span>PDF A4</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={curatedQuestionsList.length === 0 || workspaceBusy}
+                  onClick={requestExportExamToGoogleDocs}
+                  className="inline-flex items-center gap-1 rounded-xl border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>Lưu Docs (Drive)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={curatedQuestionsList.length === 0 || workspaceBusy}
+                  onClick={requestExportExamToGoogleForms}
+                  className="inline-flex items-center gap-1 rounded-xl border border-purple-300 bg-purple-50 px-2.5 py-1.5 text-xs font-bold text-purple-900 hover:bg-purple-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  <span>Tạo Forms Quiz</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={curatedQuestionsList.length === 0 || workspaceBusy}
+                  onClick={handleOpenClassroomPublisher}
+                  className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <CloudUpload className="h-3.5 w-3.5" />
+                  <span>Phát lên Classroom</span>
                 </button>
               </div>
             </div>
@@ -1478,6 +2093,413 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
                 className="rounded-xl bg-blue-700 px-4 py-1.5 text-xs font-extrabold text-white cursor-pointer"
               >
                 Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Google Docs Exam Importer Modal */}
+      {showDocsImportModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Nhập câu hỏi từ Google Docs"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Nhập Đề &amp; Câu hỏi từ Google Docs
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Tự động nhận diện Câu 1..N, Trắc nghiệm A/B/C/D, Đúng/Sai a/b/c/d và Trả lời ngắn
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDocsImportModal(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  value={docIdInput}
+                  onChange={(e) => setDocIdInput(e.target.value)}
+                  placeholder="Dán Google Doc ID (hoặc chọn file bên dưới)..."
+                  className="flex-1 min-w-[220px] rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                />
+                <button
+                  type="button"
+                  disabled={workspaceBusy}
+                  onClick={() => handleReadAndParseGoogleDoc(docIdInput)}
+                  className="rounded-xl bg-blue-700 px-4 py-2 font-extrabold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                >
+                  {workspaceBusy ? "Đang đọc..." : "Đọc & Phân tích"}
+                </button>
+                <button
+                  type="button"
+                  disabled={workspaceBusy}
+                  onClick={async () => {
+                    try {
+                      setWorkspaceBusy(true);
+                      const token = await ensureWorkspaceReady();
+                      if (!token) return;
+                      const docs = await listRecentWorkspaceFiles(
+                        token,
+                        "application/vnd.google-apps.document",
+                      );
+                      setDriveDocsList(docs);
+                    } catch (err) {
+                      setStatusMessage({
+                        type: "err",
+                        text: err instanceof Error ? err.message : "Không tải được Drive Docs.",
+                      });
+                    } finally {
+                      setWorkspaceBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-2 font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Tải Docs từ Drive</span>
+                </button>
+              </div>
+
+              {driveDocsList.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="font-bold text-slate-700">Google Docs gần đây trên Drive:</div>
+                  <div className="grid gap-1.5 sm:grid-cols-2 max-h-40 overflow-y-auto">
+                    {driveDocsList.map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => {
+                          setDocIdInput(f.id);
+                          handleReadAndParseGoogleDoc(f.id);
+                        }}
+                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left hover:border-blue-500 cursor-pointer"
+                      >
+                        <span className="truncate font-bold text-slate-800">{f.name}</span>
+                        <span className="ml-2 shrink-0 text-[10px] font-extrabold text-blue-700">
+                          Đọc →
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {parsedDrafts.length > 0 && (
+                <div className="space-y-2.5 border-t border-slate-200 pt-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-extrabold text-slate-900">
+                      Đã bóc tách {parsedDrafts.length} câu từ "{parsedDocTitle}" (Đã chọn{" "}
+                      {selectedParsedIdx.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedParsedIdx((prev) =>
+                          prev.length === parsedDrafts.length ? [] : parsedDrafts.map((_, i) => i),
+                        )
+                      }
+                      className="font-bold text-blue-700 underline cursor-pointer"
+                    >
+                      {selectedParsedIdx.length === parsedDrafts.length ? "Bỏ chọn hết" : "Chọn tất cả"}
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {parsedDrafts.map((item, idx) => {
+                      const checked = selectedParsedIdx.includes(idx);
+                      return (
+                        <div
+                          key={idx}
+                          className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 font-extrabold text-slate-900 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setSelectedParsedIdx((prev) =>
+                                    prev.includes(idx)
+                                      ? prev.filter((x) => x !== idx)
+                                      : [...prev, idx],
+                                  )
+                                }
+                                className="accent-blue-700"
+                              />
+                              <span>
+                                Câu {idx + 1} · {FORMAT_LABELS[item.format]}
+                              </span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  id: generateShortId("qdoc"),
+                                  format: item.format,
+                                  content: item.content,
+                                  options: item.options,
+                                  correctOptionId: item.correctOptionId,
+                                  statements: item.statements.map((s) => ({
+                                    ...s,
+                                    explanation: "",
+                                  })),
+                                  shortAnswerValue: item.shortAnswerValue,
+                                  explanation: item.explanation,
+                                  approvalStatus: "draft",
+                                }));
+                                setShowDocsImportModal(false);
+                              }}
+                              className="rounded-lg bg-white border border-slate-300 px-2 py-0.5 text-[11px] font-bold text-slate-700 hover:bg-blue-700 hover:text-white cursor-pointer"
+                            >
+                              Mở sửa chi tiết
+                            </button>
+                          </div>
+                          <div className="text-slate-700 line-clamp-2">{item.content}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowDocsImportModal(false)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 font-bold text-slate-700 cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                disabled={selectedParsedIdx.length === 0 || workspaceBusy}
+                onClick={handleImportParsedDraftsToBank}
+                className="rounded-xl bg-emerald-600 px-4 py-1.5 font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              >
+                Lưu {selectedParsedIdx.length} câu vào Kho &amp; Giỏ đề
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Publish Exam to Google Classroom Modal (Whole Class OR Individual Students) */}
+      {showClassroomPublishModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Phát đề lên Google Classroom"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <GraduationCap className="h-5 w-5 text-emerald-700" />
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    Phát đề lên Google Classroom (Toàn lớp / Từng học sinh)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Bài giao từ Toán Khai Sáng hỗ trợ đẩy điểm ngược 2 chiều về sổ điểm Classroom
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowClassroomPublishModal(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Chọn lớp trên Google Classroom
+                </label>
+                {gcCourses.length === 0 ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                    Không tìm thấy lớp Google Classroom nào (hoặc đang tải...). Hãy đảm bảo tài khoản Gmail của bạn đang giảng dạy ít nhất 1 lớp trên Classroom.
+                  </div>
+                ) : (
+                  <select
+                    value={selectedGcCourseId}
+                    onChange={(e) => handleSelectGcCourseInStudio(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                  >
+                    {gcCourses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} {c.section ? `(${c.section})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Link đính kèm (Mặc định mở Phòng thi Toán Khai Sáng hoặc link Google Form vừa tạo)
+                </label>
+                <input
+                  value={gcAttachFormUrl}
+                  onChange={(e) => setGcAttachFormUrl(e.target.value)}
+                  placeholder="Để trống để tự động gắn link Phòng thi Toán Khai Sáng..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-[11px] font-bold text-slate-600">
+                  Đối tượng nhận bài trên Classroom
+                </label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setGcAssigneeMode("ALL_STUDENTS")}
+                    className={`flex-1 rounded-xl border px-3 py-2 font-bold cursor-pointer ${
+                      gcAssigneeMode === "ALL_STUDENTS"
+                        ? "border-blue-600 bg-blue-50 text-blue-900"
+                        : "border-slate-200 text-slate-700"
+                    }`}
+                  >
+                    Toàn bộ lớp ({gcStudents.length} HS)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGcAssigneeMode("INDIVIDUAL_STUDENTS")}
+                    className={`flex-1 rounded-xl border px-3 py-2 font-bold cursor-pointer ${
+                      gcAssigneeMode === "INDIVIDUAL_STUDENTS"
+                        ? "border-emerald-600 bg-emerald-50 text-emerald-900"
+                        : "border-slate-200 text-slate-700"
+                    }`}
+                  >
+                    Chọn từng học sinh cụ thể
+                  </button>
+                </div>
+
+                {gcAssigneeMode === "INDIVIDUAL_STUDENTS" && (
+                  <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
+                    {gcStudents.length === 0 ? (
+                      <div className="text-slate-500 p-2">Lớp này chưa có học sinh nào.</div>
+                    ) : (
+                      gcStudents.map((st) => (
+                        <label
+                          key={st.userId}
+                          className="flex items-center justify-between rounded-lg bg-white px-2.5 py-1.5 border border-slate-200 cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-2 font-bold text-slate-800">
+                            <input
+                              type="checkbox"
+                              checked={gcSelectedStudentIds.includes(st.userId)}
+                              onChange={() =>
+                                setGcSelectedStudentIds((prev) =>
+                                  prev.includes(st.userId)
+                                    ? prev.filter((id) => id !== st.userId)
+                                    : [...prev, st.userId],
+                                )
+                              }
+                              className="accent-emerald-600"
+                            />
+                            <span>{st.fullName}</span>
+                          </span>
+                          <span className="text-[11px] text-slate-500">{st.emailAddress || ""}</span>
+                        </label>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowClassroomPublishModal(false)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 font-bold text-slate-700 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={workspaceBusy || !selectedGcCourseId}
+                onClick={requestPublishToGoogleClassroom}
+                className="rounded-xl bg-emerald-600 px-4 py-1.5 font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              >
+                Tiếp tục &amp; Xác nhận phát đề
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mandatory Explicit Confirmation Modal for Google Workspace Mutations */}
+      {pendingWorkspaceConfirm && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/65 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xác nhận thao tác Google Workspace"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-800">
+                <ShieldAlert className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  {pendingWorkspaceConfirm.title}
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {pendingWorkspaceConfirm.detail}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 text-xs">
+              <button
+                type="button"
+                disabled={workspaceBusy}
+                onClick={() => setPendingWorkspaceConfirm(null)}
+                className="rounded-xl border border-slate-300 px-3.5 py-2 font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={workspaceBusy}
+                onClick={async () => {
+                  const action = pendingWorkspaceConfirm;
+                  setWorkspaceBusy(true);
+                  try {
+                    await action.onConfirm();
+                    setPendingWorkspaceConfirm(null);
+                  } catch (err) {
+                    setPendingWorkspaceConfirm(null);
+                    setStatusMessage({
+                      type: "err",
+                      text: err instanceof Error ? err.message : "Thao tác Workspace thất bại.",
+                    });
+                  } finally {
+                    setWorkspaceBusy(false);
+                  }
+                }}
+                className="rounded-xl bg-blue-700 px-4 py-2 font-extrabold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+              >
+                {workspaceBusy ? "Đang thực thi..." : "Xác nhận thực hiện"}
               </button>
             </div>
           </div>

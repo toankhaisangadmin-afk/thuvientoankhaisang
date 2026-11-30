@@ -520,6 +520,72 @@ export async function updateRosterMemberByTeacher(
   }
 }
 
+export async function importGoogleClassroomRosterToClass(params: {
+  classroomId: string;
+  students: Array<{
+    googleUserId: string;
+    fullName: string;
+    guardianEmail?: string;
+  }>;
+}): Promise<{ addedCount: number; updatedCount: number }> {
+  const path = `classrooms/${params.classroomId}/roster`;
+  try {
+    const clsSnap = await getDoc(doc(db, "classrooms", params.classroomId));
+    if (!clsSnap.exists()) {
+      throw new Error("Không tìm thấy lớp học đích trong hệ thống.");
+    }
+    const existingSnap = await getDocs(collection(db, path));
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+
+    let addedCount = 0;
+    let updatedCount = 0;
+    const chunks: Array<typeof params.students> = [];
+    for (let i = 0; i < params.students.length; i += 400) {
+      chunks.push(params.students.slice(i, i + 400));
+    }
+
+    for (const chunk of chunks) {
+      const batch = writeBatch(db);
+      for (const st of chunk) {
+        const studentId = sanitizeId(`gc_${st.googleUserId}`);
+        const ref = doc(db, "classrooms", params.classroomId, "roster", studentId);
+        if (existingIds.has(studentId)) {
+          batch.update(ref, {
+            studentName: clampStr(st.fullName, 120) || "Học sinh Classroom",
+            ...(st.guardianEmail ? { parentEmail: clampStr(st.guardianEmail, 200) } : {}),
+            updatedAt: serverTimestamp(),
+          });
+          updatedCount += 1;
+        } else {
+          batch.set(ref, {
+            studentId,
+            studentName: clampStr(st.fullName, 120) || "Học sinh Classroom",
+            targetGroup: "Chính khóa",
+            parentEmail: clampStr(st.guardianEmail, 200),
+            parentZalo: "",
+            parentMessenger: "",
+            joinedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          existingIds.add(studentId);
+          addedCount += 1;
+        }
+      }
+      await batch.commit();
+    }
+
+    const totalMemberCount = Math.min(500, existingIds.size);
+    await updateDoc(doc(db, "classrooms", params.classroomId), {
+      memberCount: totalMemberCount,
+      updatedAt: serverTimestamp(),
+    });
+
+    return { addedCount, updatedCount };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
 export function subscribeClassroomAssignments(
   classroomId: string,
   onUpdate: (assignments: ClassAssignmentDoc[]) => void,

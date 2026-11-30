@@ -6,8 +6,12 @@ import {
   Check,
   CheckCircle2,
   ClipboardCheck,
+  CloudDownload,
+  CloudUpload,
   Copy,
   Eye,
+  FileSpreadsheet,
+  FolderOpen,
   GraduationCap,
   LogIn,
   Mail,
@@ -16,10 +20,13 @@ import {
   Plus,
   Send,
   Share2,
+  ShieldAlert,
   Sparkles,
   UserPlus,
   Users,
+  X,
 } from "lucide-react";
+import { LiveWorkspaceClassroomHub } from "../../components/LiveWorkspaceClassroomHub";
 import { MathToolbar } from "../../components/MathToolbar";
 import { MathRenderer } from "../vinatest/MathRenderer";
 import type {
@@ -47,6 +54,7 @@ import {
   fetchClassroomById,
   fetchDiscussionReplies,
   gradeSubmissionByTeacher,
+  importGoogleClassroomRosterToClass,
   joinClassroomByCode,
   markReportChannelSent,
   postClassroomDiscussion,
@@ -60,6 +68,28 @@ import {
   updateRosterMemberByTeacher,
   updateSubmissionByStudent,
 } from "../../services/firestoreEcosystem";
+import {
+  connectGoogleWorkspacePopup,
+  getWorkspaceAccessToken,
+} from "../../lib/firebase";
+import {
+  createGoogleClassroomCourseWork,
+  createGoogleClassroomMaterial,
+  ensureDriveFolder,
+  exportRowsToGoogleSheets,
+  listGoogleClassroomCourses,
+  listGoogleClassroomCourseWork,
+  listGoogleClassroomGuardians,
+  listGoogleClassroomStudents,
+  listGoogleClassroomSubmissions,
+  loadGoogleClassroomSyncMap,
+  pushGradeToGoogleClassroom,
+  saveGoogleClassroomSyncMap,
+  type GoogleClassroomCourse,
+  type GoogleClassroomCourseWorkItem,
+  type GoogleClassroomStudent,
+  type GoogleClassroomSyncMap,
+} from "../../services/googleWorkspace";
 
 export interface ClassroomEcosystemPanelProps {
   uid: string | null;
@@ -72,6 +102,7 @@ export interface ClassroomEcosystemPanelProps {
   seedQuestions: MultipleChoiceQuestion[];
   onRequireSignIn: () => void;
   onPreviewReport: (reportId: string) => void;
+  onOpenHandbook?: () => void;
 }
 
 function calcTrueFalsePoints(correctCount: number): number {
@@ -97,14 +128,15 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
   seedQuestions,
   onRequireSignIn,
   onPreviewReport,
+  onOpenHandbook,
 }) => {
   const [filterYear, setFilterYear] = useState<string>("all");
   const [filterSemester, setFilterSemester] = useState<string>("all");
   const [selectedClassId, setSelectedClassId] = useState<string>("");
   const [selectedClassroomObj, setSelectedClassroomObj] = useState<ClassroomDoc | null>(null);
-  const [subTab, setSubTab] = useState<"assignments" | "roster" | "submissions" | "discussions">(
-    "assignments",
-  );
+  const [subTab, setSubTab] = useState<
+    "assignments" | "roster" | "submissions" | "discussions" | "live_workspace"
+  >("assignments");
 
   // Classroom Live Subcollections
   const [roster, setRoster] = useState<ClassRosterMemberDoc[]>([]);
@@ -182,6 +214,58 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
   });
 
   const [banner, setBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  // Google Classroom Integration (Gói B)
+  const [gcSyncMap, setGcSyncMap] = useState<GoogleClassroomSyncMap>(() =>
+    loadGoogleClassroomSyncMap(),
+  );
+  const [gcBusy, setGcBusy] = useState(false);
+  const [showGcImportModal, setShowGcImportModal] = useState(false);
+  const [gcCoursesList, setGcCoursesList] = useState<GoogleClassroomCourse[]>([]);
+  const [gcImportCourseId, setGcImportCourseId] = useState("");
+  const [gcImportTargetLocalId, setGcImportTargetLocalId] = useState("__new__");
+  const [gcImportCreateDriveFolder, setGcImportCreateDriveFolder] = useState(true);
+  const [gcImportPreviewStudents, setGcImportPreviewStudents] = useState<GoogleClassroomStudent[]>(
+    [],
+  );
+
+  // Share to Google Classroom (Whole Class OR Individual Students)
+  const [showGcShareModal, setShowGcShareModal] = useState(false);
+  const [gcShareKind, setGcShareKind] = useState<"courseWork" | "material">("material");
+  const [gcShareCourseId, setGcShareCourseId] = useState("");
+  const [gcShareTitle, setGcShareTitle] = useState("Tài liệu & Đề ôn tập Toán Khai Sáng");
+  const [gcShareDesc, setGcShareDesc] = useState(
+    "Thầy/Cô gửi tài liệu ôn tập và đề thực hành chuẩn Bộ GD&ĐT.",
+  );
+  const [gcShareLinkUrl, setGcShareLinkUrl] = useState("");
+  const [gcShareStudents, setGcShareStudents] = useState<GoogleClassroomStudent[]>([]);
+  const [gcShareAssigneeMode, setGcShareAssigneeMode] = useState<
+    "ALL_STUDENTS" | "INDIVIDUAL_STUDENTS"
+  >("ALL_STUDENTS");
+  const [gcShareSelectedIds, setGcShareSelectedIds] = useState<string[]>([]);
+
+  // Push Grades Back to Google Classroom Modal
+  const [showGcGradeModal, setShowGcGradeModal] = useState(false);
+  const [gcGradeCourseId, setGcGradeCourseId] = useState("");
+  const [gcCourseWorks, setGcCourseWorks] = useState<GoogleClassroomCourseWorkItem[]>([]);
+  const [gcGradeWorkId, setGcGradeWorkId] = useState("");
+  const [gcGradeShouldReturn, setGcGradeShouldReturn] = useState(true);
+  const [gcMatchedRows, setGcMatchedRows] = useState<
+    Array<{
+      studentName: string;
+      googleUserId: string;
+      classroomSubmissionId: string;
+      localScore10: number;
+      scaledGrade: number;
+    }>
+  >([]);
+
+  // Mandatory Explicit Confirmation Modal
+  const [pendingGcConfirm, setPendingGcConfirm] = useState<{
+    title: string;
+    detail: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
 
   // Combined question lookup (canonical teacher-approved prioritized)
   const questionLookup = useMemo(() => {
@@ -874,26 +958,411 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
     }
   };
 
+  const ensureWorkspaceToken = async (): Promise<string | null> => {
+    const existing = getWorkspaceAccessToken();
+    if (existing) return existing;
+    const res = await connectGoogleWorkspacePopup();
+    return res.accessToken || null;
+  };
+
+  const activeLinkedGcCourse = activeClassId ? gcSyncMap.classroomToCourse[activeClassId] : undefined;
+
+  const handleOpenGcImporter = async () => {
+    setShowGcImportModal(true);
+    setBanner(null);
+    setGcImportPreviewStudents([]);
+    try {
+      setGcBusy(true);
+      const token = await ensureWorkspaceToken();
+      if (!token) return;
+      const courses = await listGoogleClassroomCourses(token);
+      setGcCoursesList(courses);
+      if (courses.length > 0) {
+        const firstId = courses[0].id;
+        setGcImportCourseId(firstId);
+        const students = await listGoogleClassroomStudents(firstId, token);
+        setGcImportPreviewStudents(students);
+      }
+    } catch (err) {
+      setBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không thể tải lớp từ Google Classroom.",
+      });
+    } finally {
+      setGcBusy(false);
+    }
+  };
+
+  const handleSelectImportCourse = async (courseId: string) => {
+    setGcImportCourseId(courseId);
+    setGcImportPreviewStudents([]);
+    if (!courseId) return;
+    try {
+      setGcBusy(true);
+      const token = await ensureWorkspaceToken();
+      if (!token) return;
+      const students = await listGoogleClassroomStudents(courseId, token);
+      setGcImportPreviewStudents(students);
+    } catch (err) {
+      setBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không thể tải danh sách học sinh lớp này.",
+      });
+    } finally {
+      setGcBusy(false);
+    }
+  };
+
+  const requestConfirmGcImport = () => {
+    const course = gcCoursesList.find((c) => c.id === gcImportCourseId);
+    if (!course) return;
+    const targetClsName =
+      gcImportTargetLocalId === "__new__"
+        ? `${course.name}${course.section ? ` (${course.section})` : ""}`
+        : teacherClassrooms.find((c) => c.id === gcImportTargetLocalId)?.name || course.name;
+
+    setPendingGcConfirm({
+      title: "Xác nhận Nhập lớp & Danh sách từ Google Classroom",
+      detail: `Hệ thống sẽ nhập ${gcImportPreviewStudents.length} học sinh từ Google Classroom "${course.name}" vào lớp "${targetClsName}"${
+        gcImportCreateDriveFolder
+          ? ` và tạo thư mục "Toán Khai Sáng / ${course.name}" trên Google Drive`
+          : ""
+      }.`,
+      onConfirm: async () => {
+        const token = await ensureWorkspaceToken();
+        if (!token) throw new Error("Chưa kết nối Google Workspace.");
+        const guardiansMap = await listGoogleClassroomGuardians(course.id, token);
+
+        let localClsId = gcImportTargetLocalId;
+        if (localClsId === "__new__") {
+          const gradeGuess = Number(course.name.match(/\b(9|10|11|12)\b/)?.[1] || 12);
+          const created = await createTeacherClassroom({
+            teacherId: uid,
+            teacherName: displayName,
+            name: targetClsName,
+            academicYear: newClassYear,
+            semester: newClassSemester,
+            grade: gradeGuess,
+            subjects: ["math"],
+          });
+          localClsId = created.id;
+        }
+
+        const rosterResult = await importGoogleClassroomRosterToClass({
+          classroomId: localClsId,
+          students: gcImportPreviewStudents.map((s) => ({
+            googleUserId: s.userId,
+            fullName: s.fullName,
+            guardianEmail: guardiansMap[s.userId],
+          })),
+        });
+
+        let driveFolderId: string | undefined;
+        let driveFolderUrl: string | undefined;
+        if (gcImportCreateDriveFolder) {
+          const root = await ensureDriveFolder("Toán Khai Sáng", undefined, token);
+          const clsFolder = await ensureDriveFolder(course.name, root.folderId, token);
+          driveFolderId = clsFolder.folderId;
+          driveFolderUrl = clsFolder.webViewLink;
+        }
+
+        const nextMap: GoogleClassroomSyncMap = {
+          ...gcSyncMap,
+          classroomToCourse: {
+            ...gcSyncMap.classroomToCourse,
+            [localClsId]: {
+              courseId: course.id,
+              courseName: course.name,
+              driveFolderId,
+              driveFolderUrl,
+            },
+          },
+          studentToGoogleUser: { ...gcSyncMap.studentToGoogleUser },
+        };
+        for (const st of gcImportPreviewStudents) {
+          nextMap.studentToGoogleUser[`gc_${st.userId}`] = {
+            googleUserId: st.userId,
+            fullName: st.fullName,
+            email: st.emailAddress,
+          };
+        }
+        saveGoogleClassroomSyncMap(nextMap);
+        setGcSyncMap(nextMap);
+        setSelectedClassId(localClsId);
+        setShowGcImportModal(false);
+        setSubTab("roster");
+        setBanner({
+          type: "ok",
+          text: `Đã đồng bộ lớp "${targetClsName}": thêm mới ${rosterResult.addedCount} học sinh, cập nhật ${rosterResult.updatedCount} học sinh${
+            driveFolderUrl ? " và tạo thư mục lớp trên Google Drive!" : "!"
+          }`,
+        });
+      },
+    });
+  };
+
+  const handleOpenGcShareModal = async (defaultKind: "courseWork" | "material") => {
+    setGcShareKind(defaultKind);
+    setShowGcShareModal(true);
+    setGcShareSelectedIds([]);
+    const originUrl =
+      typeof window !== "undefined" ? window.location.origin : "https://toankhaisang.app";
+    setGcShareLinkUrl(`${originUrl}/?embed=azota_exam`);
+    try {
+      setGcBusy(true);
+      const token = await ensureWorkspaceToken();
+      if (!token) return;
+      const courses = gcCoursesList.length > 0 ? gcCoursesList : await listGoogleClassroomCourses(token);
+      setGcCoursesList(courses);
+      const initialCourseId = activeLinkedGcCourse?.courseId || courses[0]?.id || "";
+      setGcShareCourseId(initialCourseId);
+      if (initialCourseId) {
+        const stus = await listGoogleClassroomStudents(initialCourseId, token);
+        setGcShareStudents(stus);
+      }
+    } catch (err) {
+      setBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không thể tải dữ liệu Google Classroom.",
+      });
+    } finally {
+      setGcBusy(false);
+    }
+  };
+
+  const requestConfirmGcShare = () => {
+    const course = gcCoursesList.find((c) => c.id === gcShareCourseId);
+    if (!course) return;
+    if (gcShareAssigneeMode === "INDIVIDUAL_STUDENTS" && gcShareSelectedIds.length === 0) {
+      setBanner({
+        type: "err",
+        text: "Hãy tích chọn ít nhất 1 học sinh để gửi bài/học liệu cá nhân hóa.",
+      });
+      return;
+    }
+    const targetText =
+      gcShareAssigneeMode === "INDIVIDUAL_STUDENTS"
+        ? `${gcShareSelectedIds.length} học sinh được chọn`
+        : "Toàn bộ lớp";
+    setPendingGcConfirm({
+      title:
+        gcShareKind === "courseWork"
+          ? "Xác nhận Giao Bài tập lên Google Classroom"
+          : "Xác nhận Chia sẻ Học liệu / Thư viện lên Google Classroom",
+      detail: `Đăng "${gcShareTitle}" vào lớp "${course.name}" cho ${targetText}.`,
+      onConfirm: async () => {
+        const token = await ensureWorkspaceToken();
+        if (!token) throw new Error("Chưa kết nối Google Workspace.");
+        if (gcShareKind === "courseWork") {
+          const created = await createGoogleClassroomCourseWork(
+            {
+              courseId: course.id,
+              title: gcShareTitle,
+              description: gcShareDesc,
+              linkUrl: gcShareLinkUrl.trim() || undefined,
+              maxPoints: 10,
+              assigneeMode: gcShareAssigneeMode,
+              studentIds:
+                gcShareAssigneeMode === "INDIVIDUAL_STUDENTS" ? gcShareSelectedIds : undefined,
+            },
+            token,
+          );
+          setBanner({
+            type: "ok",
+            text: `Đã đăng bài tập "${gcShareTitle}" lên Google Classroom (${targetText})! Mã bài: ${created.courseWorkId}`,
+          });
+        } else {
+          await createGoogleClassroomMaterial(
+            {
+              courseId: course.id,
+              title: gcShareTitle,
+              description: gcShareDesc,
+              linkUrl: gcShareLinkUrl.trim() || undefined,
+              assigneeMode: gcShareAssigneeMode,
+              studentIds:
+                gcShareAssigneeMode === "INDIVIDUAL_STUDENTS" ? gcShareSelectedIds : undefined,
+            },
+            token,
+          );
+          setBanner({
+            type: "ok",
+            text: `Đã chia sẻ học liệu "${gcShareTitle}" lên Google Classroom (${targetText})!`,
+          });
+        }
+        setShowGcShareModal(false);
+      },
+    });
+  };
+
+  const handleOpenGcGradePushback = async () => {
+    setShowGcGradeModal(true);
+    setGcMatchedRows([]);
+    try {
+      setGcBusy(true);
+      const token = await ensureWorkspaceToken();
+      if (!token) return;
+      const courses = gcCoursesList.length > 0 ? gcCoursesList : await listGoogleClassroomCourses(token);
+      setGcCoursesList(courses);
+      const courseId = activeLinkedGcCourse?.courseId || courses[0]?.id || "";
+      setGcGradeCourseId(courseId);
+      if (courseId) {
+        const works = await listGoogleClassroomCourseWork(courseId, token);
+        setGcCourseWorks(works);
+        const appOwned = works.find((w) => w.associatedWithDeveloper) || works[0];
+        if (appOwned) {
+          setGcGradeWorkId(appOwned.id);
+          await buildMatchedGradeRows(courseId, appOwned, token);
+        }
+      }
+    } catch (err) {
+      setBanner({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không thể tải danh sách bài tập Classroom.",
+      });
+    } finally {
+      setGcBusy(false);
+    }
+  };
+
+  const buildMatchedGradeRows = async (
+    courseId: string,
+    work: GoogleClassroomCourseWorkItem,
+    token?: string | null,
+  ) => {
+    const [gcStus, gcSubs] = await Promise.all([
+      listGoogleClassroomStudents(courseId, token),
+      listGoogleClassroomSubmissions(courseId, work.id, token),
+    ]);
+    const maxPts = work.maxPoints || 10;
+    const rows: typeof gcMatchedRows = [];
+
+    for (const gcSub of gcSubs) {
+      const gcStudent = gcStus.find((s) => s.userId === gcSub.userId);
+      const gcName = (gcStudent?.fullName || "").trim().toLowerCase();
+      // Match local graded or auto-graded submission by deterministic studentId or normalized name
+      const matchedLocal = classSubmissions.find((ls) => {
+        if (ls.studentId === `gc_${gcSub.userId}`) return true;
+        if (gcName && ls.studentName.trim().toLowerCase() === gcName) return true;
+        return false;
+      });
+      if (matchedLocal && gcStudent) {
+        const scaled = Number(((matchedLocal.finalScore10 / 10) * maxPts).toFixed(2));
+        rows.push({
+          studentName: gcStudent.fullName,
+          googleUserId: gcSub.userId,
+          classroomSubmissionId: gcSub.id,
+          localScore10: matchedLocal.finalScore10,
+          scaledGrade: scaled,
+        });
+      }
+    }
+    setGcMatchedRows(rows);
+  };
+
+  const requestConfirmPushGradesToClassroom = () => {
+    if (!gcGradeCourseId || !gcGradeWorkId || gcMatchedRows.length === 0) return;
+    setPendingGcConfirm({
+      title: "Xác nhận Đẩy điểm lên Google Classroom",
+      detail: `Hệ thống sẽ ghi điểm cho ${gcMatchedRows.length} học sinh khớp tên/ID lên Google Classroom${
+        gcGradeShouldReturn ? " và trả bài (Return) cho học sinh xem điểm ngay" : ""
+      }.`,
+      onConfirm: async () => {
+        const token = await ensureWorkspaceToken();
+        if (!token) throw new Error("Chưa kết nối Google Workspace.");
+        for (const row of gcMatchedRows) {
+          await pushGradeToGoogleClassroom(
+            {
+              courseId: gcGradeCourseId,
+              courseWorkId: gcGradeWorkId,
+              submissionId: row.classroomSubmissionId,
+              assignedGrade: row.scaledGrade,
+              draftGrade: row.scaledGrade,
+              shouldReturn: gcGradeShouldReturn,
+            },
+            token,
+          );
+        }
+        setShowGcGradeModal(false);
+        setBanner({
+          type: "ok",
+          text: `Đã đồng bộ thành công điểm của ${gcMatchedRows.length} học sinh lên Google Classroom!`,
+        });
+      },
+    });
+  };
+
+  const requestExportGradebookToSheets = () => {
+    if (!activeClassSummary) return;
+    setPendingGcConfirm({
+      title: "Xác nhận Xuất Bảng điểm lớp ra Google Sheets",
+      detail: `Tạo bảng tính Google Sheets gồm ${roster.length} học sinh của lớp "${activeClassSummary.name}" và lưu trên Google Drive.`,
+      onConfirm: async () => {
+        const token = await ensureWorkspaceToken();
+        if (!token) throw new Error("Chưa kết nối Google Workspace.");
+        const res = await exportRowsToGoogleSheets(
+          {
+            spreadsheetTitle: `Toán Khai Sáng — Bảng điểm ${activeClassSummary.name}`,
+            sheetTitle: "BangDiemLop",
+            headers: [
+              "Họ và tên",
+              "Nhóm học tập",
+              "Số bài đã nộp",
+              "Điểm TB (/10)",
+              "Email Phụ huynh",
+            ],
+            rows: roster.map((m) => {
+              const stuSubs = classSubmissions.filter((s) => s.studentId === m.studentId);
+              const avg =
+                stuSubs.length > 0
+                  ? Number(
+                      (
+                        stuSubs.reduce((acc, s) => acc + s.finalScore10, 0) / stuSubs.length
+                      ).toFixed(2),
+                    )
+                  : 0;
+              return [m.studentName, m.targetGroup, stuSubs.length, avg, m.parentEmail || ""];
+            }),
+          },
+          token,
+        );
+        setBanner({
+          type: "ok",
+          text: `Đã xuất Bảng điểm Google Sheets thành công! URL: ${res.spreadsheetUrl}`,
+        });
+      },
+    });
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 pt-5">
       {/* Header + Academic Year / Semester Filter */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="inline-flex items-center gap-1.5 rounded-md bg-blue-50 px-2.5 py-1 text-[11px] font-extrabold text-blue-800">
+            <div className="inline-flex items-center gap-1.5 rounded-md bg-blue-50 dark:bg-blue-950/60 px-2.5 py-1 text-[11px] font-extrabold text-blue-800 dark:text-blue-200">
               <GraduationCap className="h-3.5 w-3.5" />
-              <span>TRỤ CỘT 2, 3, 4 · LỚP HỌC, CHẤM BÀI &amp; LIÊN LẠC PHỤ HUYNH</span>
+              <span>TRỤ CỘT 2, 3, 4 · LỚP HỌC THẬT, CHẤM BÀI &amp; GOOGLE CLASSROOM</span>
             </div>
-            <h1 className="mt-1 text-xl font-extrabold text-slate-900">
-              Quản lý Lớp học theo Năm học / Học kỳ &amp; Chấm điểm Hybrid
+            <h1 className="mt-1 text-xl font-extrabold text-slate-900 dark:text-slate-100">
+              Quản lý Lớp học, Đồng bộ Classroom &amp; Chấm điểm Hybrid
             </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            {onOpenHandbook && (
+              <button
+                type="button"
+                onClick={onOpenHandbook}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-50 cursor-pointer"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-blue-600" />
+                <span>Cẩm nang</span>
+              </button>
+            )}
             <select
               value={filterYear}
               onChange={(e) => setFilterYear(e.target.value)}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-2 font-bold text-slate-700"
+              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 font-bold text-slate-700 dark:text-slate-100"
             >
               <option value="all">Tất cả năm học</option>
               <option value="2025-2026">Năm học 2025-2026</option>
@@ -902,7 +1371,7 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
             <select
               value={filterSemester}
               onChange={(e) => setFilterSemester(e.target.value)}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-2 font-bold text-slate-700"
+              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 font-bold text-slate-700 dark:text-slate-100"
             >
               <option value="all">Tất cả học kỳ</option>
               <option value="HK1">Học kỳ 1</option>
@@ -911,14 +1380,24 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
             </select>
 
             {personaMode === "teacher" && (
-              <button
-                type="button"
-                onClick={() => setShowCreateClass((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-blue-800 cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Tạo lớp học mới</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleOpenGcImporter}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+                >
+                  <CloudDownload className="h-3.5 w-3.5" />
+                  <span>Nhập từ Google Classroom</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateClass((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-blue-800 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Tạo lớp học mới</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -1332,6 +1811,7 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
                   { id: "submissions", label: `Bài nộp & Chấm điểm (${classSubmissions.length})` },
                   { id: "roster", label: `Danh sách & Phụ huynh (${roster.length})` },
                   { id: "discussions", label: `Trao đổi 2 chiều (${discussions.length})` },
+                  { id: "live_workspace", label: "Lớp Live & Workspace" },
                 ].map((t) => (
                   <button
                     key={t.id}
@@ -1351,8 +1831,35 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
               {/* SUBTAB 1: ASSIGNMENTS */}
               {subTab === "assignments" && (
                 <div className="space-y-3">
+                  {activeLinkedGcCourse && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs">
+                      <span className="font-bold text-emerald-900">
+                        Đã liên kết Google Classroom: <strong>{activeLinkedGcCourse.courseName}</strong>
+                      </span>
+                      {activeLinkedGcCourse.driveFolderUrl && (
+                        <a
+                          href={activeLinkedGcCourse.driveFolderUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-extrabold text-blue-700 underline"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                          <span>Mở thư mục Drive lớp</span>
+                        </a>
+                      )}
+                    </div>
+                  )}
+
                   {isClassTeacher && (
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenGcShareModal("material")}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        <Share2 className="h-3.5 w-3.5" />
+                        <span>Chia sẻ Học liệu / Đề (Cả lớp / Từng HS)</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => setShowQuickAssign((v) => !v)}
@@ -1462,6 +1969,34 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
               {/* SUBTAB 2: HYBRID SUBMISSIONS & GRADING */}
               {subTab === "submissions" && (
                 <div className="space-y-3">
+                  {isClassTeacher && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-slate-800/70 px-4 py-2.5 text-xs">
+                      <span className="font-bold text-slate-800 dark:text-slate-200">
+                        Đồng bộ sổ điểm trường học (Google Classroom &amp; Google Sheets)
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={roster.length === 0 && classSubmissions.length === 0}
+                          onClick={requestExportGradebookToSheets}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 font-extrabold text-emerald-900 hover:bg-emerald-50 disabled:opacity-50 cursor-pointer"
+                        >
+                          <FileSpreadsheet className="h-3.5 w-3.5" />
+                          <span>Xuất Bảng điểm Sheets</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={classSubmissions.length === 0}
+                          onClick={handleOpenGcGradePushback}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          <CloudUpload className="h-3.5 w-3.5" />
+                          <span>Trả điểm lên Google Classroom</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {isClassTeacher && pendingGradingQueue.length > 0 && (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/40 px-4 py-2.5 text-xs">
                       <div className="font-bold text-amber-900 dark:text-amber-200">
@@ -1943,6 +2478,74 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
                   </div>
                 </div>
               )}
+
+              {/* SUBTAB 5: LIVE CLASSROOM (MEET / ZOOM) & GOOGLE WORKSPACE */}
+              {subTab === "live_workspace" && (
+                <LiveWorkspaceClassroomHub
+                  tenantId="tks-national"
+                  classroomId={activeClassSummary.id}
+                  classroomName={`${activeClassSummary.name} (${activeClassSummary.academicYear} · ${activeClassSummary.semester})`}
+                  canManage={isClassTeacher}
+                  currentUser={{
+                    uid,
+                    displayName,
+                  }}
+                  sheetsExportData={
+                    isClassTeacher && (roster.length > 0 || classSubmissions.length > 0)
+                      ? {
+                          spreadsheetTitle: `Toán Khai Sáng — Bảng điểm ${activeClassSummary.name}`,
+                          sheetTitle: "BangDiemLop",
+                          headers: [
+                            "Họ và tên",
+                            "Nhóm học tập",
+                            "Số bài đã nộp",
+                            "Điểm TB (/10)",
+                            "Email Phụ huynh",
+                          ],
+                          rows: roster.map((m) => {
+                            const stuSubs = classSubmissions.filter(
+                              (s) => s.studentId === m.studentId,
+                            );
+                            const avg =
+                              stuSubs.length > 0
+                                ? Number(
+                                    (
+                                      stuSubs.reduce((acc, s) => acc + s.finalScore10, 0) /
+                                      stuSubs.length
+                                    ).toFixed(2),
+                                  )
+                                : 0;
+                            return [
+                              m.studentName,
+                              m.targetGroup,
+                              stuSubs.length,
+                              avg,
+                              m.parentEmail || "",
+                            ];
+                          }),
+                        }
+                      : undefined
+                  }
+                  driveBackupData={
+                    isClassTeacher
+                      ? {
+                          filename: `baocao-${activeClassSummary.code || activeClassSummary.id}-${new Date().toISOString().slice(0, 10)}.json`,
+                          mimeType: "application/json",
+                          content: JSON.stringify(
+                            {
+                              classroom: activeClassSummary,
+                              rosterCount: roster.length,
+                              submissionsCount: classSubmissions.length,
+                              exportedAt: new Date().toISOString(),
+                            },
+                            null,
+                            2,
+                          ),
+                        }
+                      : undefined
+                  }
+                />
+              )}
             </div>
           )}
         </section>
@@ -2088,6 +2691,519 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal 1: Import Real Class & Roster from Google Classroom */}
+      {showGcImportModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Nhập lớp từ Google Classroom"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Nhập Lớp Học &amp; Danh Sách Học Sinh từ Google Classroom
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Đồng bộ 1 chạm sĩ số thật tại trường, giữ liên kết để giao đề &amp; trả điểm
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGcImportModal(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Chọn lớp trên Google Classroom
+                  </label>
+                  {gcCoursesList.length === 0 ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-amber-900">
+                      {gcBusy ? "Đang tải lớp học..." : "Không tìm thấy lớp Classroom nào."}
+                    </div>
+                  ) : (
+                    <select
+                      value={gcImportCourseId}
+                      onChange={(e) => handleSelectImportCourse(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                    >
+                      {gcCoursesList.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} {c.section ? `(${c.section})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Đích lưu trên Toán Khai Sáng
+                  </label>
+                  <select
+                    value={gcImportTargetLocalId}
+                    onChange={(e) => setGcImportTargetLocalId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                  >
+                    <option value="__new__">+ Tạo lớp mới theo tên Classroom</option>
+                    {teacherClassrooms.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        Gộp vào lớp: {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 font-bold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={gcImportCreateDriveFolder}
+                  onChange={(e) => setGcImportCreateDriveFolder(e.target.checked)}
+                  className="accent-blue-700"
+                />
+                <span>
+                  Tạo kèm thư mục Google Drive riêng ("Toán Khai Sáng / Tên lớp") để lưu đề &amp; bảng điểm
+                </span>
+              </label>
+
+              <div className="space-y-1.5">
+                <div className="font-extrabold text-slate-800">
+                  Xem trước danh sách học sinh ({gcImportPreviewStudents.length} em):
+                </div>
+                <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1">
+                  {gcImportPreviewStudents.length === 0 ? (
+                    <div className="text-slate-500 p-2">
+                      {gcBusy ? "Đang tải danh sách học sinh..." : "Lớp chưa có học sinh nào."}
+                    </div>
+                  ) : (
+                    gcImportPreviewStudents.map((st, idx) => (
+                      <div
+                        key={st.userId}
+                        className="flex items-center justify-between rounded-lg bg-white px-2.5 py-1.5 border border-slate-200"
+                      >
+                        <span className="font-bold text-slate-800">
+                          {idx + 1}. {st.fullName}
+                        </span>
+                        <span className="text-[11px] text-slate-500">{st.emailAddress || "—"}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowGcImportModal(false)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 font-bold text-slate-700 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={gcBusy || !gcImportCourseId || gcImportPreviewStudents.length === 0}
+                onClick={requestConfirmGcImport}
+                className="rounded-xl bg-emerald-600 px-4 py-1.5 font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              >
+                Tiếp tục &amp; Xác nhận nhập lớp ({gcImportPreviewStudents.length} HS)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 2: Share Library/Material or Assignment (Whole Class OR Individual Students) */}
+      {showGcShareModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chia sẻ học liệu hoặc bài tập lên Google Classroom"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <h3 className="text-base font-extrabold text-slate-900">
+                Chia sẻ Thư viện / Học liệu / Đề lên Google Classroom
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowGcShareModal(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-3.5 text-xs">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Loại nội dung gửi
+                  </label>
+                  <select
+                    value={gcShareKind}
+                    onChange={(e) => setGcShareKind(e.target.value as "courseWork" | "material")}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                  >
+                    <option value="material">Học liệu / Tài liệu Thư viện (Không chấm điểm)</option>
+                    <option value="courseWork">Bài kiểm tra / Bài tập (Có cột điểm 10)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Lớp Google Classroom nhận
+                  </label>
+                  <select
+                    value={gcShareCourseId}
+                    onChange={async (e) => {
+                      const nextId = e.target.value;
+                      setGcShareCourseId(nextId);
+                      setGcShareSelectedIds([]);
+                      if (nextId) {
+                        const stus = await listGoogleClassroomStudents(nextId).catch(() => []);
+                        setGcShareStudents(stus);
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                  >
+                    {gcCoursesList.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Tiêu đề bài / học liệu
+                </label>
+                <input
+                  value={gcShareTitle}
+                  onChange={(e) => setGcShareTitle(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Hướng dẫn / Mô tả cho học sinh
+                </label>
+                <textarea
+                  rows={2}
+                  value={gcShareDesc}
+                  onChange={(e) => setGcShareDesc(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 p-2.5"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Đường dẫn đính kèm (Google Docs / Slides / Forms / Phòng thi Toán Khai Sáng)
+                </label>
+                <input
+                  value={gcShareLinkUrl}
+                  onChange={(e) => setGcShareLinkUrl(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-[11px] font-bold text-slate-600">
+                  Phạm vi chia sẻ trên Google Classroom
+                </label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setGcShareAssigneeMode("ALL_STUDENTS")}
+                    className={`flex-1 rounded-xl border px-3 py-2 font-bold cursor-pointer ${
+                      gcShareAssigneeMode === "ALL_STUDENTS"
+                        ? "border-blue-600 bg-blue-50 text-blue-900"
+                        : "border-slate-200 text-slate-700"
+                    }`}
+                  >
+                    Cả lớp ({gcShareStudents.length} HS)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGcShareAssigneeMode("INDIVIDUAL_STUDENTS")}
+                    className={`flex-1 rounded-xl border px-3 py-2 font-bold cursor-pointer ${
+                      gcShareAssigneeMode === "INDIVIDUAL_STUDENTS"
+                        ? "border-emerald-600 bg-emerald-50 text-emerald-900"
+                        : "border-slate-200 text-slate-700"
+                    }`}
+                  >
+                    Chọn từng học sinh cụ thể
+                  </button>
+                </div>
+
+                {gcShareAssigneeMode === "INDIVIDUAL_STUDENTS" && (
+                  <div className="max-h-44 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1">
+                    {gcShareStudents.map((st) => (
+                      <label
+                        key={st.userId}
+                        className="flex items-center justify-between rounded-lg bg-white px-2.5 py-1.5 border border-slate-200 cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-2 font-bold text-slate-800">
+                          <input
+                            type="checkbox"
+                            checked={gcShareSelectedIds.includes(st.userId)}
+                            onChange={() =>
+                              setGcShareSelectedIds((prev) =>
+                                prev.includes(st.userId)
+                                  ? prev.filter((x) => x !== st.userId)
+                                  : [...prev, st.userId],
+                              )
+                            }
+                            className="accent-emerald-600"
+                          />
+                          <span>{st.fullName}</span>
+                        </span>
+                        <span className="text-[11px] text-slate-500">{st.emailAddress || ""}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowGcShareModal(false)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 font-bold text-slate-700 cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                disabled={gcBusy || !gcShareCourseId}
+                onClick={requestConfirmGcShare}
+                className="rounded-xl bg-emerald-600 px-4 py-1.5 font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              >
+                Tiếp tục &amp; Xác nhận chia sẻ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 3: Push Graded Scores Back to Google Classroom */}
+      {showGcGradeModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Trả điểm lên Google Classroom"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Đồng bộ &amp; Trả điểm về Sổ điểm Google Classroom
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Khớp học sinh theo tên / Google User ID và đẩy điểm (quy đổi theo thang điểm bài tập Classroom)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGcGradeModal(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-3.5 text-xs">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Lớp Google Classroom
+                  </label>
+                  <select
+                    value={gcGradeCourseId}
+                    onChange={async (e) => {
+                      const nextCourseId = e.target.value;
+                      setGcGradeCourseId(nextCourseId);
+                      setGcMatchedRows([]);
+                      if (nextCourseId) {
+                        const works = await listGoogleClassroomCourseWork(nextCourseId).catch(() => []);
+                        setGcCourseWorks(works);
+                        const firstWork = works.find((w) => w.associatedWithDeveloper) || works[0];
+                        if (firstWork) {
+                          setGcGradeWorkId(firstWork.id);
+                          await buildMatchedGradeRows(nextCourseId, firstWork).catch(() => {});
+                        }
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                  >
+                    {gcCoursesList.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Bài tập Classroom nhận điểm
+                  </label>
+                  <select
+                    value={gcGradeWorkId}
+                    onChange={async (e) => {
+                      const work = gcCourseWorks.find((w) => w.id === e.target.value);
+                      setGcGradeWorkId(e.target.value);
+                      if (work && gcGradeCourseId) {
+                        await buildMatchedGradeRows(gcGradeCourseId, work).catch(() => {});
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                  >
+                    {gcCourseWorks.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.title} {w.associatedWithDeveloper ? "(App-linked ✓)" : "(Tạo ngoài app)"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {gcCourseWorks.find((w) => w.id === gcGradeWorkId)?.associatedWithDeveloper === false && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                  Lưu ý: Bài tập này được tạo thủ công trực tiếp trên Classroom (không phát từ Toán Khai Sáng). Theo chính sách Google Classroom API, ứng dụng chỉ ghi điểm trực tiếp được vào các bài tập <strong>App-linked</strong> được phát từ Xưởng Đề hoặc Lớp Học. Với bài tạo ngoài app, hãy dùng nút <strong>Xuất Bảng điểm Sheets</strong>!
+                </div>
+              )}
+
+              <label className="flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={gcGradeShouldReturn}
+                  onChange={(e) => setGcGradeShouldReturn(e.target.checked)}
+                  className="accent-emerald-600"
+                />
+                <span>Trả bài (Return) ngay trên Classroom để học sinh xem điểm chính thức</span>
+              </label>
+
+              <div className="space-y-1.5">
+                <div className="font-extrabold text-slate-800">
+                  Bài làm khớp để đẩy điểm ({gcMatchedRows.length} học sinh):
+                </div>
+                {gcMatchedRows.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center text-slate-500">
+                    Chưa tìm thấy học sinh nào khớp cả bài nộp Toán Khai Sáng và danh sách Classroom.
+                  </div>
+                ) : (
+                  <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1">
+                    {gcMatchedRows.map((r) => (
+                      <div
+                        key={r.classroomSubmissionId}
+                        className="flex items-center justify-between rounded-lg bg-white px-3 py-1.5 border border-slate-200"
+                      >
+                        <span className="font-bold text-slate-800">{r.studentName}</span>
+                        <span className="font-mono font-extrabold text-emerald-700">
+                          {r.localScore10}/10 → Ghi {r.scaledGrade}đ
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowGcGradeModal(false)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 font-bold text-slate-700 cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                disabled={gcBusy || gcMatchedRows.length === 0}
+                onClick={requestConfirmPushGradesToClassroom}
+                className="rounded-xl bg-emerald-600 px-4 py-1.5 font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              >
+                Tiếp tục &amp; Đẩy {gcMatchedRows.length} điểm lên Classroom
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mandatory Confirmation Dialog for Mutating Workspace Calls */}
+      {pendingGcConfirm && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/65 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xác nhận đồng bộ Google Workspace"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-800">
+                <ShieldAlert className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  {pendingGcConfirm.title}
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {pendingGcConfirm.detail}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-2 text-xs">
+              <button
+                type="button"
+                disabled={gcBusy}
+                onClick={() => setPendingGcConfirm(null)}
+                className="rounded-xl border border-slate-300 px-3.5 py-2 font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={gcBusy}
+                onClick={async () => {
+                  const job = pendingGcConfirm;
+                  setGcBusy(true);
+                  try {
+                    await job.onConfirm();
+                    setPendingGcConfirm(null);
+                  } catch (err) {
+                    setPendingGcConfirm(null);
+                    setBanner({
+                      type: "err",
+                      text: err instanceof Error ? err.message : "Thao tác Google Classroom thất bại.",
+                    });
+                  } finally {
+                    setGcBusy(false);
+                  }
+                }}
+                className="rounded-xl bg-blue-700 px-4 py-2 font-extrabold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+              >
+                {gcBusy ? "Đang đồng bộ..." : "Xác nhận thực hiện"}
+              </button>
+            </div>
           </div>
         </div>
       )}
