@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -172,6 +173,14 @@ interface EdgeParityStore {
   >;
   lessonPlans?: Array<Record<string, unknown>>;
   sharedResources?: Record<string, Record<string, unknown>>;
+  edgeItems?: Array<{
+    id: number;
+    title: string;
+    description: string;
+    image_url: string;
+    status: string;
+    created_at: string;
+  }>;
 }
 
 function isSafeHttpsUrl(rawUrl: string): boolean {
@@ -237,6 +246,16 @@ function loadEdgeStore(): EdgeParityStore {
     offlineSubmissions: {},
     lessonPlans: [],
     sharedResources: {},
+    edgeItems: [
+      {
+        id: 1,
+        title: "Chuyên đề Khảo sát Hàm số & Ứng dụng Thực tế (GDPT 2018)",
+        description: "Bộ câu hỏi chuẩn cấu trúc đề thi tốt nghiệp THPT mới nhất.",
+        image_url: "",
+        status: "active",
+        created_at: new Date().toISOString(),
+      },
+    ],
   };
 
   try {
@@ -592,16 +611,180 @@ async function startServer() {
     });
   });
 
-  app.get("/api/cf/media/:filename", (req, res) => {
-    const filename = path.basename(req.params.filename || "");
+  app.get(["/api/cf/media/:filename", "/api/files/*"], (req, res) => {
+    const rawParam = req.params.filename || (req.params as Record<string, string>)["0"] || "";
+    const filename = path.basename(rawParam);
     const resolved = path.resolve(R2_MIRROR_DIR, filename);
     if (!resolved.startsWith(R2_MIRROR_DIR + path.sep) || !fs.existsSync(resolved)) {
       res.status(404).json({ error: "Không tìm thấy tệp media." });
       return;
     }
-    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    res.setHeader("Cache-Control", "public, max-age=86400");
     res.sendFile(resolved);
   });
+
+  // Admin Token Middleware & Edge D1/R2 Local Parity Routes (/api/auth/verify, /api/items, /api/upload)
+  const checkLocalAdminToken = (authHeader?: string): { configured: boolean; valid: boolean } => {
+    const expected = (process.env.ADMIN_TOKEN || "").trim();
+    if (!expected) return { configured: false, valid: false };
+    if (!authHeader || !authHeader.startsWith("Bearer ")) return { configured: true, valid: false };
+    const token = authHeader.slice(7).trim();
+    if (token.length !== expected.length) return { configured: true, valid: false };
+    const valid = crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected));
+    return { configured: true, valid };
+  };
+
+  app.post("/api/auth/verify", (req, res) => {
+    const check = checkLocalAdminToken(req.headers.authorization);
+    if (!check.configured) {
+      res.status(503).json({
+        success: false,
+        error: "ADMIN_TOKEN chưa được cấu hình trong .env hoặc Cloudflare Secrets.",
+      });
+      return;
+    }
+    if (!check.valid) {
+      res.status(401).json({ success: false, error: "Sai Admin Token" });
+      return;
+    }
+    res.json({ success: true });
+  });
+
+  app.get("/api/items", (_req, res) => {
+    const items = Array.isArray(edgeStore.edgeItems) ? edgeStore.edgeItems : [];
+    res.json({ source: "D1_DATABASE", data: items });
+  });
+
+  app.post("/api/items", (req, res) => {
+    const check = checkLocalAdminToken(req.headers.authorization);
+    if (!check.configured) {
+      res.status(503).json({ success: false, error: "ADMIN_TOKEN chưa được cấu hình." });
+      return;
+    }
+    if (!check.valid) {
+      res.status(401).json({ success: false, error: "Unauthorized" });
+      return;
+    }
+    const title = String(req.body?.title || "").trim().slice(0, 200);
+    if (!title) {
+      res.status(400).json({ error: "Thiếu title" });
+      return;
+    }
+    if (!Array.isArray(edgeStore.edgeItems)) edgeStore.edgeItems = [];
+    const nextId =
+      edgeStore.edgeItems.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
+    const item = {
+      id: nextId,
+      title,
+      description: String(req.body?.description || "").slice(0, 2000),
+      image_url: String(req.body?.image_url || "").slice(0, 500),
+      status: "active",
+      created_at: new Date().toISOString(),
+    };
+    edgeStore.edgeItems = [item, ...edgeStore.edgeItems];
+    saveEdgeStore(edgeStore);
+    res.status(201).json({ success: true, meta: { last_row_id: nextId }, item });
+  });
+
+  app.put("/api/items", (req, res) => {
+    const check = checkLocalAdminToken(req.headers.authorization);
+    if (!check.configured || !check.valid) {
+      res.status(check.configured ? 401 : 503).json({ success: false, error: "Unauthorized" });
+      return;
+    }
+    const id = Number(req.query.id);
+    const title = String(req.body?.title || "").trim().slice(0, 200);
+    if (!id || !title) {
+      res.status(400).json({ error: "Thiếu id hoặc title" });
+      return;
+    }
+    edgeStore.edgeItems = (edgeStore.edgeItems || []).map((it) =>
+      it.id === id
+        ? {
+            ...it,
+            title,
+            description: String(req.body?.description || "").slice(0, 2000),
+            image_url: String(req.body?.image_url || "").slice(0, 500),
+          }
+        : it,
+    );
+    saveEdgeStore(edgeStore);
+    res.json({ success: true });
+  });
+
+  app.delete("/api/items", (req, res) => {
+    const check = checkLocalAdminToken(req.headers.authorization);
+    if (!check.configured || !check.valid) {
+      res.status(check.configured ? 401 : 503).json({ success: false, error: "Unauthorized" });
+      return;
+    }
+    const id = Number(req.query.id);
+    if (!id) {
+      res.status(400).json({ error: "Thiếu id" });
+      return;
+    }
+    edgeStore.edgeItems = (edgeStore.edgeItems || []).filter((it) => it.id !== id);
+    saveEdgeStore(edgeStore);
+    res.json({ success: true });
+  });
+
+  app.post(
+    "/api/upload",
+    express.raw({ type: "multipart/form-data", limit: "15mb" }),
+    async (req, res) => {
+      const check = checkLocalAdminToken(req.headers.authorization);
+      if (!check.configured) {
+        res.status(503).json({
+          success: false,
+          error: "ADMIN_TOKEN chưa được cấu hình trong .env hoặc Cloudflare Secrets.",
+        });
+        return;
+      }
+      if (!check.valid) {
+        res.status(401).json({ success: false, error: "Unauthorized" });
+        return;
+      }
+      try {
+        const webReq = new Request("http://localhost/api/upload", {
+          method: "POST",
+          headers: { "content-type": String(req.headers["content-type"] || "") },
+          body: req.body as BodyInit,
+        });
+        const formData = await webReq.formData();
+        const fileEntry = formData.get("file");
+        if (!fileEntry || typeof fileEntry === "string") {
+          res.status(400).json({ error: "Không có file" });
+          return;
+        }
+        const file = fileEntry as File;
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) || "upload.bin";
+        const filename = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safeName}`;
+        const resolved = path.resolve(R2_MIRROR_DIR, filename);
+        if (!resolved.startsWith(R2_MIRROR_DIR + path.sep)) {
+          res.status(400).json({ error: "Invalid filename" });
+          return;
+        }
+        fs.mkdirSync(R2_MIRROR_DIR, { recursive: true });
+        const buf = Buffer.from(await file.arrayBuffer());
+        fs.writeFileSync(resolved, buf);
+        const fileKey = `uploads/${filename}`;
+        res.json({
+          ok: true,
+          success: true,
+          key: fileKey,
+          objectKey: fileKey,
+          url: `/api/files/${filename}`,
+          contentType: file.type || "application/octet-stream",
+          sizeBytes: buf.byteLength,
+        });
+      } catch (err) {
+        res.status(400).json({
+          success: false,
+          error: err instanceof Error ? err.message : "Upload failed",
+        });
+      }
+    },
+  );
 
   // Live Classroom Sessions (Google Meet / Zoom / Livestream)
   app.get("/api/cf/live-sessions", (req, res) => {
@@ -1699,12 +1882,14 @@ YÊU CẦU:
     }
   });
 
+  const httpServer = http.createServer(app);
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR !== "true",
+        hmr: false,
       },
       appType: "spa",
     });
@@ -1717,7 +1902,7 @@ YÊU CẦU:
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`Toán Khai Sáng server listening on http://0.0.0.0:${PORT}`);
   });
 }

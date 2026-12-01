@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute thuvientoankhaisang-db --remote --file=./schema.sql",
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",

@@ -395,4 +395,14 @@ CREATE TABLE IF NOT EXISTS shared_resources (
 );
 CREATE INDEX IF NOT EXISTS idx_shared_resources_slug ON shared_resources(share_slug);
 
+-- 16. Edge Admin Showcase & Resource Items (D1 + KV + R2 CRUD)
+CREATE TABLE IF NOT EXISTS items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  description TEXT,
+  image_url TEXT,
+  status TEXT DEFAULT 'active',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
 

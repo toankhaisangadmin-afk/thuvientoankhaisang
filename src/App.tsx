@@ -37,6 +37,7 @@ import {
 } from "./components/ThemeAndPwaControls";
 import { TeacherStudentHandbookModal } from "./components/TeacherStudentHandbookModal";
 import { SharedResourceViewerModal } from "./components/SharedResourceViewerModal";
+import { EdgeAdminWarehouseModal } from "./components/EdgeAdminWarehouseModal";
 import { ParentReportViewer } from "./modules/ecosystem/ParentReportViewer";
 import VinaTestArenaModule from "./modules/vinatest/VinaTestArenaModule";
 import { AzotaTeacherClassroomLMS } from "./modules/azota-lms/AzotaTeacherClassroomLMS";
@@ -193,6 +194,7 @@ export default function App() {
   const [inArenaExam, setInArenaExam] = useState<boolean>(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
   const [showHandbookModal, setShowHandbookModal] = useState(false);
+  const [showEdgeAdminModal, setShowEdgeAdminModal] = useState(false);
   const [toastNotice, setToastNotice] = useState<string | null>(null);
 
   // Viral Colleague Share Deep-Link (?share=<slug>) & Direct Cockpit Routing
@@ -965,6 +967,15 @@ export default function App() {
             >
               <BookOpen className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
               <span className="hidden lg:inline">Cẩm nang</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowEdgeAdminModal(true)}
+              title="Quản trị (Admin) — Đăng nhập ADMIN_TOKEN mở khóa Kho D1 & R2"
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-emerald-500 whitespace-nowrap cursor-pointer"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden lg:inline">Quản trị (Admin)</span>
             </button>
             <ThemeSwitcher theme={theme} onChange={handleThemeChange} />
             <PWAInstallButton />
@@ -1912,6 +1923,12 @@ export default function App() {
         loading={sharedLoading}
         onClose={clearShareSlugParam}
         onRemixToStudio={handleRemixSharedResource}
+      />
+
+      {/* Edge Admin Token Login + D1/KV/R2 CRUD Modal */}
+      <EdgeAdminWarehouseModal
+        open={showEdgeAdminModal}
+        onClose={() => setShowEdgeAdminModal(false)}
       />
     </div>
   );

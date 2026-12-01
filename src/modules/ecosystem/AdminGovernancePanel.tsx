@@ -2003,12 +2003,12 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-950 text-slate-100 p-4 text-[11px] font-mono space-y-1 overflow-x-auto">
               <div className="text-emerald-400 font-bold">
-                # Lệnh triển khai Cloudflare Workers + D1 + R2 từ CLI:
+                # Lệnh triển khai Cloudflare Workers + D1 + KV + R2 từ CLI:
               </div>
               <div>npx wrangler d1 create thuvientoankhaisang-db</div>
-              <div>npx wrangler d1 execute thuvientoankhaisang-db --file=./cloudflare/d1/schema.sql</div>
+              <div>npx wrangler d1 execute thuvientoankhaisang-db --remote --file=./schema.sql</div>
               <div>node scripts/cloudflare-migrate.mjs --execute-d1</div>
-              <div>npx wrangler deploy --config cloudflare/wrangler.toml</div>
+              <div>npm run build && npx wrangler deploy</div>
             </div>
           </section>
 

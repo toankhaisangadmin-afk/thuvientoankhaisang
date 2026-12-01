@@ -1,0 +1,36 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "thuvientoankhaisang",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "vars": {
+    "GOOGLE_FIREBASE_PROJECT_ID": "gen-lang-client-0581314937",
+    "ALLOWED_ORIGINS": "https://toankhaisang.app,https://thuvientoankhaisang.toankhaisangadmin.workers.dev",
+    "R2_PUBLIC_BASE_URL": ""
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "thuvientoankhaisang-db",
+      "database_id": "58e6b93e-1cf6-418a-8243-124fa6a3b579"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "KV",
+      "id": "707246ffeebc4335a1cac5ff6e4de9ec"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "R2",
+      "bucket_name": "thuvientoankhaisang-r2"
+    }
+  ]
+}

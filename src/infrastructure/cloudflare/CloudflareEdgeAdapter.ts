@@ -3,6 +3,7 @@
  * IEdgeSyncGateway & IAiTutorGateway
  */
 
+import { auth } from "../../lib/firebase";
 import {
   createQrInviteToken,
   deleteLessonPlanEdge,
@@ -66,9 +67,17 @@ export const cloudflareEdgeGateway: IEdgeSyncGateway = {
 
 export const geminiEdgeAiGateway: IAiTutorGateway = {
   async askSocraticHint(params) {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (auth.currentUser) {
+      try {
+        headers["Authorization"] = `Bearer ${await auth.currentUser.getIdToken()}`;
+      } catch {
+        // Proceed without token in local dev preview
+      }
+    }
     const response = await fetch("/api/ai-tutor", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({
         prompt: params.prompt,
         question: params.question,

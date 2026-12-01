@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
   limit,
   onSnapshot,
@@ -42,6 +43,19 @@ import type {
 
 export const ROOT_ADMIN_EMAIL = "toankhaisangadmin@gmail.com";
 
+function isFirestoreOfflineError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code || "";
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    code === "unavailable" ||
+    code === "failed-precondition" ||
+    msg.includes("client is offline") ||
+    msg.includes("failed to get document") ||
+    msg.includes("network") ||
+    msg.includes("unavailable")
+  );
+}
+
 function clampStr(val: string | undefined | null, max: number): string {
   return (val || "").trim().slice(0, max);
 }
@@ -68,28 +82,29 @@ export async function ensureUserProfile(params: {
   const userPath = `users/${params.uid}`;
   const ref = doc(db, "users", params.uid);
 
+  const buildDefaultProfile = (): UserProfileDoc => ({
+    uid: params.uid,
+    displayName: clampStr(params.displayName, 120) || "Thành viên Khai Sáng",
+    personaMode: "student",
+    stars: 20,
+    xp: 240,
+    mentorXp: 0,
+    streakDays: 3,
+    bestStreakDays: 14,
+    freezeTokens: 2,
+    todayStreakStatus: "NOT_STREAK",
+    strongTopics: [],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
       return snap.data() as UserProfileDoc;
     }
 
-    const profile: UserProfileDoc = {
-      uid: params.uid,
-      displayName: clampStr(params.displayName, 120) || "Thành viên Khai Sáng",
-      personaMode: "student",
-      stars: 20,
-      xp: 240,
-      mentorXp: 0,
-      streakDays: 3,
-      bestStreakDays: 14,
-      freezeTokens: 2,
-      todayStreakStatus: "NOT_STREAK",
-      strongTopics: [],
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-
+    const profile = buildDefaultProfile();
     await setDoc(ref, profile);
 
     if (params.email) {
@@ -106,6 +121,19 @@ export async function ensureUserProfile(params: {
 
     return profile;
   } catch (err) {
+    if (isFirestoreOfflineError(err)) {
+      try {
+        const cached = await getDocFromCache(ref);
+        if (cached.exists()) {
+          return cached.data() as UserProfileDoc;
+        }
+      } catch {
+        // Cache empty; return safe local profile and retry sync silently
+      }
+      const fallbackProfile = buildDefaultProfile();
+      void setDoc(ref, fallbackProfile, { merge: true }).catch(() => undefined);
+      return fallbackProfile;
+    }
     handleFirestoreError(err, OperationType.WRITE, userPath);
   }
 }
@@ -151,8 +179,12 @@ export async function updateUserProfileFields(
     if (fields.helpedCount !== undefined) {
       payload.helpedCount = Math.min(100000, Math.max(0, Math.round(fields.helpedCount)));
     }
-    await updateDoc(doc(db, "users", uid), payload);
+    await setDoc(doc(db, "users", uid), payload, { merge: true });
   } catch (err) {
+    if (isFirestoreOfflineError(err)) {
+      console.warn("[Firestore] Deferred profile update while offline:", path);
+      return;
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -163,6 +195,9 @@ export async function getPrivateContact(uid: string): Promise<UserPrivateContact
     const snap = await getDoc(doc(db, "users", uid, "private", "contact"));
     return snap.exists() ? (snap.data() as UserPrivateContactDoc) : null;
   } catch (err) {
+    if (isFirestoreOfflineError(err)) {
+      return null;
+    }
     handleFirestoreError(err, OperationType.GET, path);
   }
 }

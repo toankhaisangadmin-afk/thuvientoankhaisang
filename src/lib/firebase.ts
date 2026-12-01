@@ -24,22 +24,16 @@ const optionalDatabaseId = (
 ).firestoreDatabaseId;
 
 function createFirestoreClient(): Firestore {
+  const firestoreSettings = {
+    experimentalAutoDetectLongPolling: true,
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager(),
+    }),
+  };
   try {
     return optionalDatabaseId
-      ? initializeFirestore(
-          app,
-          {
-            localCache: persistentLocalCache({
-              tabManager: persistentMultipleTabManager(),
-            }),
-          },
-          optionalDatabaseId,
-        )
-      : initializeFirestore(app, {
-          localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
-          }),
-        });
+      ? initializeFirestore(app, firestoreSettings, optionalDatabaseId)
+      : initializeFirestore(app, firestoreSettings);
   } catch {
     return optionalDatabaseId ? getFirestore(app, optionalDatabaseId) : getFirestore(app);
   }
@@ -187,7 +181,7 @@ export async function testFirestoreConnection(): Promise<boolean> {
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes("the client is offline")) {
-      console.error("Please check your Firebase configuration (client is offline).");
+      console.warn("Firestore đang ở chế độ ngoại tuyến (offline cache active).");
     }
     return false;
   }
