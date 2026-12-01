@@ -196,6 +196,7 @@ export interface IAiTutorGateway {
     };
     followUpMessage?: string;
     conversationHistory?: Array<{ role: "user" | "assistant"; text: string }>;
+    onChunk?: (partialText: string) => void;
   }): Promise<{ reply: string; cached?: boolean; model?: string }>;
 }
 

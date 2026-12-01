@@ -68,6 +68,9 @@ export const cloudflareEdgeGateway: IEdgeSyncGateway = {
 export const geminiEdgeAiGateway: IAiTutorGateway = {
   async askSocraticHint(params) {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (params.onChunk) {
+      headers["Accept"] = "text/event-stream";
+    }
     if (auth.currentUser) {
       try {
         headers["Authorization"] = `Bearer ${await auth.currentUser.getIdToken()}`;
@@ -83,8 +86,63 @@ export const geminiEdgeAiGateway: IAiTutorGateway = {
         question: params.question,
         followUpMessage: params.followUpMessage,
         conversationHistory: params.conversationHistory,
+        stream: Boolean(params.onChunk),
       }),
     });
+
+    const contentType = response.headers.get("Content-Type") || "";
+    if (response.ok && contentType.includes("text/event-stream") && response.body) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let accumulated = "";
+      let finalReply = "";
+      let finalModel: string | undefined;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split("\n\n");
+        buffer = events.pop() || "";
+        for (const evt of events) {
+          const line = evt.trim();
+          if (!line.startsWith("data:")) continue;
+          const rawJson = line.slice(5).trim();
+          if (!rawJson) continue;
+          try {
+            const parsed = JSON.parse(rawJson) as {
+              delta?: string;
+              done?: boolean;
+              reply?: string;
+              model?: string;
+              error?: string;
+            };
+            if (parsed.error) throw new Error(parsed.error);
+            if (parsed.model) finalModel = parsed.model;
+            if (parsed.delta) {
+              accumulated += parsed.delta;
+              params.onChunk?.(accumulated);
+            }
+            if (parsed.done && parsed.reply) {
+              finalReply = parsed.reply;
+            }
+          } catch (parseErr) {
+            if (parseErr instanceof Error && parseErr.message && !rawJson.startsWith("{")) {
+              // ignore malformed fragment
+            } else if (parseErr instanceof Error && parseErr.message !== "Unexpected end of JSON input") {
+              throw parseErr;
+            }
+          }
+        }
+      }
+      const reply = (finalReply || accumulated).trim();
+      if (!reply) {
+        throw new Error("Không thể nhận phản hồi từ Gia sư AI Socratic.");
+      }
+      return { reply, cached: false, model: finalModel };
+    }
+
     const payload = (await response.json()) as {
       reply?: string;
       cached?: boolean;

@@ -265,41 +265,110 @@ CREATE TABLE IF NOT EXISTS payment_webhook_logs (
   received_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
--- 10. Federated Question Bank, Exams, Submissions & R2 Media Assets
+-- 10. Standardized Federated Library: Exams, Questions, N-N Links, Import Batches & R2 Media Assets
 CREATE TABLE IF NOT EXISTS exams (
   id TEXT PRIMARY KEY,
+  slug TEXT,
+  content_hash TEXT,
   tenant_id TEXT NOT NULL,
-  visibility_scope TEXT NOT NULL DEFAULT 'federated_global' CHECK (visibility_scope IN ('tenant_only', 'federated_global')),
+  visibility_scope TEXT NOT NULL DEFAULT 'federated_global' CHECK (visibility_scope IN ('tenant_only', 'federated_global', 'classroom_only', 'private_draft')),
+  approval_status TEXT NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('draft', 'pending_review', 'approved', 'archived')),
+  author_uid TEXT NOT NULL DEFAULT 'system',
+  author_name TEXT NOT NULL DEFAULT 'Thư viện Toán Khai Sáng',
   title TEXT NOT NULL,
-  grade INTEGER NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  stage TEXT NOT NULL DEFAULT 'high',
+  grade INTEGER NOT NULL DEFAULT 12,
   subject_id TEXT NOT NULL DEFAULT 'math',
+  curriculum TEXT NOT NULL DEFAULT 'GDPT_2018',
+  purpose_code TEXT NOT NULL DEFAULT 'OTHER',
   purpose_label TEXT,
+  year INTEGER,
+  source_type TEXT NOT NULL DEFAULT 'legacy_import',
   origin_source TEXT NOT NULL DEFAULT 'azota_seed',
   duration_minutes INTEGER NOT NULL DEFAULT 90,
   question_count INTEGER NOT NULL DEFAULT 0,
+  part_counts_json TEXT NOT NULL DEFAULT '{"mcq":0,"trueFalse":0,"shortAnswer":0,"essay":0,"total":0}',
+  tags_json TEXT NOT NULL DEFAULT '[]',
   payload_r2_key TEXT,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  external_pdf_url TEXT,
+  external_word_url TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  attempt_count INTEGER NOT NULL DEFAULT 0,
+  avg_score10 REAL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  deleted_at TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_exams_library_filter ON exams(visibility_scope, approval_status, grade, subject_id);
+CREATE INDEX IF NOT EXISTS idx_exams_content_hash ON exams(content_hash);
 
 CREATE TABLE IF NOT EXISTS questions (
   id TEXT PRIMARY KEY,
   exam_id TEXT,
+  content_hash TEXT,
+  legacy_id TEXT,
   tenant_id TEXT NOT NULL,
-  visibility_scope TEXT NOT NULL DEFAULT 'federated_global' CHECK (visibility_scope IN ('tenant_only', 'federated_global')),
+  visibility_scope TEXT NOT NULL DEFAULT 'federated_global' CHECK (visibility_scope IN ('tenant_only', 'federated_global', 'classroom_only', 'private_draft')),
+  approval_status TEXT NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('draft', 'pending_review', 'approved', 'archived')),
+  author_uid TEXT NOT NULL DEFAULT 'system',
+  author_name TEXT NOT NULL DEFAULT 'Thư viện Toán Khai Sáng',
+  parent_question_id TEXT,
+  curriculum TEXT NOT NULL DEFAULT 'GDPT_2018',
+  stage TEXT NOT NULL DEFAULT 'high',
   grade INTEGER NOT NULL DEFAULT 12,
   subject_id TEXT NOT NULL DEFAULT 'math',
-  format TEXT NOT NULL CHECK (format IN ('mcq', 'true_false', 'short_answer', 'essay')),
-  difficulty TEXT NOT NULL DEFAULT 'thong_hieu',
+  chapter TEXT NOT NULL DEFAULT '',
   topic TEXT,
+  micro_skill TEXT NOT NULL DEFAULT '',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  format TEXT NOT NULL CHECK (format IN ('mcq', 'true_false', 'short_answer', 'essay')),
+  question_type TEXT NOT NULL DEFAULT 'calculation',
+  difficulty TEXT NOT NULL DEFAULT 'thong_hieu',
   content TEXT NOT NULL,
   options_json TEXT,
   answer_key TEXT NOT NULL,
   explanation TEXT,
+  structured_explanation_json TEXT,
   media_asset_ids_json TEXT NOT NULL DEFAULT '[]',
-  approval_status TEXT NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('draft', 'approved')),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  media_urls_json TEXT NOT NULL DEFAULT '[]',
+  year INTEGER,
+  source_label TEXT,
+  origin_source TEXT NOT NULL DEFAULT 'azota_seed',
+  version INTEGER NOT NULL DEFAULT 1,
+  usage_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  deleted_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_questions_scope_grade ON questions(visibility_scope, grade, subject_id);
+CREATE INDEX IF NOT EXISTS idx_questions_taxonomy ON questions(approval_status, grade, subject_id, format, difficulty);
+CREATE INDEX IF NOT EXISTS idx_questions_content_hash ON questions(content_hash);
+CREATE INDEX IF NOT EXISTS idx_questions_author ON questions(author_uid, updated_at);
+
+CREATE TABLE IF NOT EXISTS exam_question_links (
+  exam_id TEXT NOT NULL,
+  question_id TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 1,
+  part_group INTEGER NOT NULL DEFAULT 1,
+  points REAL NOT NULL DEFAULT 0.25,
+  PRIMARY KEY (exam_id, question_id)
+);
+CREATE INDEX IF NOT EXISTS idx_exam_links_question ON exam_question_links(question_id);
+
+CREATE TABLE IF NOT EXISTS library_import_batches (
+  id TEXT PRIMARY KEY,
+  source_format TEXT NOT NULL,
+  source_name TEXT NOT NULL,
+  imported_by_uid TEXT NOT NULL,
+  imported_by_name TEXT NOT NULL,
+  tenant_id TEXT NOT NULL DEFAULT 'tks-national',
+  exams_added INTEGER NOT NULL DEFAULT 0,
+  questions_added INTEGER NOT NULL DEFAULT 0,
+  questions_skipped INTEGER NOT NULL DEFAULT 0,
+  r2_archive_key TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
 
 CREATE TABLE IF NOT EXISTS media_assets (
   id TEXT PRIMARY KEY,

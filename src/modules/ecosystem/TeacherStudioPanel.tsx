@@ -30,6 +30,8 @@ import {
 import { MathToolbar } from "../../components/MathToolbar";
 import { ResourceShareQrModal } from "../../components/ResourceShareQrModal";
 import { LessonPlan5512Panel } from "./LessonPlan5512Panel";
+import { StandardLibraryManager } from "../library/StandardLibraryManager";
+import { getEdgeAuthHeaders } from "../../adapters/cloudflareEdgeClient";
 import { publishSharedResourceUseCase } from "../../application/use-cases/examAndClassroomUseCases";
 import type { LessonPlan5512, SharedResourceRecord } from "../../domain/ports";
 import { MathRenderer } from "../vinatest/MathRenderer";
@@ -85,7 +87,8 @@ export interface TeacherStudioPanelProps {
   onRequireSignIn: () => void;
   onNavigateToClassrooms?: () => void;
   onOpenHandbook?: () => void;
-  initialStudioMode?: "exam_bank" | "lesson_5512";
+  onPracticeQuestions?: (title: string, questions: MultipleChoiceQuestion[]) => void;
+  initialStudioMode?: "exam_bank" | "lesson_5512" | "standard_library";
   remixedLessonPlan?: LessonPlan5512 | null;
   remixedExamSeed?: { title: string; questionIds: string[]; nonce: number } | null;
 }
@@ -221,6 +224,7 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
   onRequireSignIn,
   onNavigateToClassrooms,
   onOpenHandbook,
+  onPracticeQuestions,
   initialStudioMode,
   remixedLessonPlan,
   remixedExamSeed,
@@ -230,7 +234,7 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
     [seedQuestions],
   );
 
-  const [studioMode, setStudioMode] = useState<"exam_bank" | "lesson_5512">(
+  const [studioMode, setStudioMode] = useState<"exam_bank" | "lesson_5512" | "standard_library">(
     initialStudioMode || "exam_bank",
   );
   const [cbtModeTt89, setCbtModeTt89] = useState<boolean>(false);
@@ -438,7 +442,7 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
     try {
       const resp = await fetch("/api/ai-remix-question", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: await getEdgeAuthHeaders(),
         body: JSON.stringify({
           sourceQuestion: {
             subjectId: draft.subjectId,
@@ -1097,14 +1101,41 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
             <FileText className="h-3.5 w-3.5" />
             <span>Giáo Án CV 5512 (Phụ lục IV) &amp; Slide</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setStudioMode("standard_library")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-extrabold transition cursor-pointer ${
+              studioMode === "standard_library"
+                ? "bg-emerald-700 text-white shadow-xs"
+                : "text-slate-700 dark:text-slate-300 hover:text-slate-900"
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            <span>Kho Chuẩn v2 &amp; Nạp Đề Cũ</span>
+          </button>
         </div>
 
         <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-          Chuẩn BGD 2025–2026 · Giáo án 5512 · Thi CBT (TT 89/2026) · Chia sẻ 1 chạm
+          Chuẩn dữ liệu v2 · Giáo án 5512 · Thi CBT (TT 89/2026) · Nạp đề cũ
         </div>
       </div>
 
-      {studioMode === "lesson_5512" ? (
+      {studioMode === "standard_library" ? (
+        <StandardLibraryManager
+          uid={uid}
+          displayName={displayName}
+          onRequireSignIn={onRequireSignIn}
+          onPracticeQuestions={onPracticeQuestions}
+          onLoadQuestionIntoStudio={(q) => {
+            setDraft(toCanonicalDraft(q, uid || "guest", displayName || "Giáo viên", true));
+            setStudioMode("exam_bank");
+            setStatusMessage({
+              type: "ok",
+              text: "Đã nạp câu hỏi chuẩn hóa vào trình biên soạn Xưởng Đề.",
+            });
+          }}
+        />
+      ) : studioMode === "lesson_5512" ? (
         <LessonPlan5512Panel
           uid={uid}
           displayName={displayName}

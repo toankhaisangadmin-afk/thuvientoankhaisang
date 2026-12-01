@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 /**
- * Toán Khai Sáng — Automated Cloudflare D1 Seed & R2 Media Mirror Script
+ * Toán Khai Sáng — Automated Cloudflare D1 Standardized Library Seed & R2 Media Mirror Script
  *
- * Scans Azota Seed Data + vnEdu Parent Seed Data:
- * 1. Extracts all external image/audio URLs (e.g., bytepluses.com) with SSRF allowlist validation.
- * 2. Generates `cloudflare/d1/generated-seed.sql` (idempotent INSERT OR IGNORE statements).
- * 3. Optional `--upload` flag: mirrors external assets directly into Cloudflare R2 via Wrangler
- *    or R2 S3-compatible endpoint, and executes `generated-seed.sql` on remote D1.
+ * Scans:
+ * - src/modules/azota-lms/azota-seed-data.json
+ * - src/modules/vinatest/vinatest-seed-data.json
+ * - src/modules/vinatest/exam-catalog-2067.json
+ * - vnedu-parent-seed-data.json
+ *
+ * Outputs `cloudflare/d1/generated-seed.sql` using standardized v2 columns:
+ * `exams` + `questions` + `exam_question_links` + `content_hash` deduplication + `media_assets`.
  *
  * Usage:
- *   node scripts/cloudflare-migrate.mjs                 # Generates SQL & media manifest
- *   node scripts/cloudflare-migrate.mjs --execute-d1    # Also runs wrangler d1 execute
+ *   node scripts/cloudflare-migrate.mjs
+ *   node scripts/cloudflare-migrate.mjs --execute-d1
  */
 
 import fs from "node:fs";
@@ -20,6 +23,8 @@ import { execFileSync } from "node:child_process";
 
 const ROOT = process.cwd();
 const AZOTA_SEED_PATH = path.join(ROOT, "src/modules/azota-lms/azota-seed-data.json");
+const VINATEST_SEED_PATH = path.join(ROOT, "src/modules/vinatest/vinatest-seed-data.json");
+const CATALOG_2067_PATH = path.join(ROOT, "src/modules/vinatest/exam-catalog-2067.json");
 const VNEDU_PRIMARY_SEED = path.join(ROOT, "src/modules/vnedu-parent/vnedu-parent-seed-data.json");
 const VNEDU_FALLBACK_SEED = path.join(
   ROOT,
@@ -34,6 +39,43 @@ const OUT_MANIFEST_PATH = path.join(ROOT, "cloudflare/d1/media-mirror-manifest.j
 function sqlEscape(val) {
   if (val === null || val === undefined) return "NULL";
   return `'${String(val).replace(/'/g, "''")}'`;
+}
+
+function computeContentFingerprint(input) {
+  const normalized = String(input || "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[.,;:!?()[\]{}"'`]/g, "")
+    .trim();
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + ((i + 1) & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const p1 = (h1 >>> 0).toString(16).padStart(8, "0");
+  const p2 = (h2 >>> 0).toString(16).padStart(8, "0");
+  return `h${p1}${p2}`;
+}
+
+function inferGradeNum(raw, fallback = 12) {
+  if (typeof raw === "number" && Number.isFinite(raw)) return Math.max(0, Math.min(12, Math.round(raw)));
+  const m = String(raw || "").match(/(\d{1,2})/);
+  if (m) {
+    const n = Number.parseInt(m[1], 10);
+    if (n >= 0 && n <= 12) return n;
+  }
+  return fallback;
+}
+
+function gradeStage(g) {
+  if (g <= 0) return "preschool";
+  if (g <= 5) return "primary";
+  if (g <= 9) return "middle";
+  return "high";
 }
 
 function isSafeExternalMediaUrl(raw) {
@@ -64,7 +106,7 @@ function extractMediaUrlsFromText(text) {
 
 function main() {
   const lines = [
-    "-- Auto-generated idempotent seed for Toán Khai Sáng Cloudflare D1",
+    "-- Auto-generated idempotent standardized v2 seed for Toán Khai Sáng Cloudflare D1",
     `-- Generated at: ${new Date().toISOString()}`,
     "",
     `INSERT OR IGNORE INTO tenants (id, slug, name, org_type, active_stages) VALUES ('tks-national', 'toankhaisang-hub', 'Hệ sinh thái Toán Khai Sáng Toàn quốc', 'national_hub', '["preschool","primary","middle","high"]');`,
@@ -73,7 +115,52 @@ function main() {
   ];
 
   const externalMediaUrls = new Set();
+  const seenQuestionHashes = new Set();
+  let examsCount = 0;
+  let questionsCount = 0;
 
+  const pushQuestionSql = (qObj, examId, sortOrder, originSource) => {
+    const content = String(qObj.content || "").trim();
+    if (!content || /^\$[0-9a-zA-Z]{1,4}$/.test(content)) return null;
+    const gradeNum = inferGradeNum(qObj.grade, 12);
+    const subjectId = String(qObj.subjectId || "math");
+    const format = String(qObj.format || "mcq");
+    const optsOrStmts = qObj.options || qObj.statements || [];
+    const hashSeed = `${subjectId}::${format}::${content}::${JSON.stringify(optsOrStmts)}`;
+    const contentHash = computeContentFingerprint(hashSeed);
+
+    if (seenQuestionHashes.has(contentHash)) {
+      return null;
+    }
+    seenQuestionHashes.add(contentHash);
+    questionsCount++;
+
+    for (const u of extractMediaUrlsFromText(content)) externalMediaUrls.add(u);
+    for (const u of extractMediaUrlsFromText(qObj.explanation)) externalMediaUrls.add(u);
+    if (qObj.imageUrl && isSafeExternalMediaUrl(qObj.imageUrl)) externalMediaUrls.add(qObj.imageUrl);
+    if (Array.isArray(qObj.imageUrls)) {
+      for (const u of qObj.imageUrls) if (isSafeExternalMediaUrl(u)) externalMediaUrls.add(u);
+    }
+
+    const mediaUrls = [
+      ...(qObj.imageUrl ? [qObj.imageUrl] : []),
+      ...(Array.isArray(qObj.imageUrls) ? qObj.imageUrls : []),
+    ];
+
+    lines.push(
+      `INSERT OR IGNORE INTO questions (id, exam_id, content_hash, legacy_id, tenant_id, visibility_scope, approval_status, author_uid, author_name, curriculum, stage, grade, subject_id, chapter, topic, micro_skill, tags_json, format, question_type, difficulty, content, options_json, answer_key, explanation, structured_explanation_json, media_urls_json, origin_source) VALUES (${sqlEscape(qObj.id)}, ${sqlEscape(examId)}, ${sqlEscape(contentHash)}, ${sqlEscape(qObj.id)}, 'tks-national', 'federated_global', 'approved', 'system', 'Thư viện Toán Khai Sáng', 'GDPT_2018', ${sqlEscape(gradeStage(gradeNum))}, ${gradeNum}, ${sqlEscape(subjectId)}, ${sqlEscape(qObj.chapter || "")}, ${sqlEscape(qObj.topic || "")}, ${sqlEscape(qObj.questionCategory || "")}, ${sqlEscape(JSON.stringify(qObj.trackIds || []))}, ${sqlEscape(format)}, ${sqlEscape(qObj.questionType || "calculation")}, ${sqlEscape(qObj.difficulty || "thong_hieu")}, ${sqlEscape(content)}, ${sqlEscape(JSON.stringify(optsOrStmts))}, ${sqlEscape(String(qObj.correctOptionId || qObj.shortAnswerValue || ""))}, ${sqlEscape(qObj.explanation || "")}, ${sqlEscape(qObj.structuredExplanation ? JSON.stringify(qObj.structuredExplanation) : null)}, ${sqlEscape(JSON.stringify(mediaUrls))}, ${sqlEscape(originSource)});`,
+    );
+
+    if (examId) {
+      const pg = format === "true_false" ? 2 : format === "short_answer" ? 3 : format === "essay" ? 4 : 1;
+      lines.push(
+        `INSERT OR IGNORE INTO exam_question_links (exam_id, question_id, sort_order, part_group, points) VALUES (${sqlEscape(examId)}, ${sqlEscape(qObj.id)}, ${sortOrder}, ${pg}, 0.25);`,
+      );
+    }
+    return qObj.id;
+  };
+
+  // 1. Azota Seed Data
   if (fs.existsSync(AZOTA_SEED_PATH)) {
     const azota = JSON.parse(fs.readFileSync(AZOTA_SEED_PATH, "utf-8"));
     const exams = Array.isArray(azota.examLibrary)
@@ -83,29 +170,60 @@ function main() {
         : [];
     for (const exam of exams) {
       const questions = Array.isArray(exam.questions) ? exam.questions : [];
-      const gradeNum = Number(exam.gradeLevel ?? exam.grade ?? 12);
+      const gradeNum = inferGradeNum(exam.gradeLevel ?? exam.grade, 12);
       const purposeVal = exam.purposeName || exam.purposeLabel || "";
-      const originVal = exam.sourceOrigin || exam.originLabel || "azota_seed";
+      const originVal = exam.sourceOrigin || exam.originLabel || "azota";
+      const partSummary = exam.partCounts || {
+        mcq: questions.filter((q) => (q.format || "mcq") === "mcq").length,
+        trueFalse: questions.filter((q) => q.format === "true_false").length,
+        shortAnswer: questions.filter((q) => q.format === "short_answer").length,
+        essay: 0,
+        total: questions.length,
+      };
+      const examHash = computeContentFingerprint(`${exam.title}|${gradeNum}|azota`);
+      examsCount++;
       lines.push(
-        `INSERT OR IGNORE INTO exams (id, tenant_id, visibility_scope, title, grade, subject_id, purpose_label, origin_source, duration_minutes, question_count) VALUES (${sqlEscape(exam.id)}, 'tks-national', 'federated_global', ${sqlEscape(exam.title || "Đề thi Azota")}, ${gradeNum}, 'math', ${sqlEscape(purposeVal)}, ${sqlEscape(originVal)}, ${Number(exam.durationMinutes || 90)}, ${questions.length});`,
+        `INSERT OR IGNORE INTO exams (id, slug, content_hash, tenant_id, visibility_scope, approval_status, author_uid, author_name, title, stage, grade, subject_id, purpose_label, source_type, origin_source, duration_minutes, question_count, part_counts_json) VALUES (${sqlEscape(exam.id)}, ${sqlEscape(exam.hashId || exam.id)}, ${sqlEscape(examHash)}, 'tks-national', 'federated_global', 'approved', 'system', ${sqlEscape(exam.authorName || "Thư viện Toán Khai Sáng")}, ${sqlEscape(exam.title || "Đề thi Azota")}, ${sqlEscape(gradeStage(gradeNum))}, ${gradeNum}, 'math', ${sqlEscape(purposeVal)}, 'legacy_import', ${sqlEscape(originVal)}, ${Number(exam.durationMinutes || 90)}, ${questions.length}, ${sqlEscape(JSON.stringify(partSummary))});`,
       );
-      for (const q of questions) {
-        for (const u of extractMediaUrlsFromText(q.content)) externalMediaUrls.add(u);
-        for (const u of extractMediaUrlsFromText(q.explanation)) externalMediaUrls.add(u);
-        if (q.imageUrl && isSafeExternalMediaUrl(q.imageUrl)) externalMediaUrls.add(q.imageUrl);
-        if (Array.isArray(q.imageUrls)) {
-          for (const u of q.imageUrls) if (isSafeExternalMediaUrl(u)) externalMediaUrls.add(u);
-        }
-        if (Array.isArray(q.explanationImageUrls)) {
-          for (const u of q.explanationImageUrls) if (isSafeExternalMediaUrl(u)) externalMediaUrls.add(u);
-        }
-        lines.push(
-          `INSERT OR IGNORE INTO questions (id, exam_id, tenant_id, visibility_scope, grade, subject_id, format, difficulty, topic, content, options_json, answer_key, explanation, approval_status) VALUES (${sqlEscape(q.id)}, ${sqlEscape(exam.id)}, 'tks-national', 'federated_global', ${Number(q.grade || gradeNum)}, 'math', ${sqlEscape(q.format || "mcq")}, ${sqlEscape(q.difficulty || "thong_hieu")}, ${sqlEscape(q.topic || exam.title || "")}, ${sqlEscape(q.content || "")}, ${sqlEscape(JSON.stringify(q.options || q.statements || []))}, ${sqlEscape(String(q.correctOptionId || q.shortAnswerValue || ""))}, ${sqlEscape(q.explanation || "")}, 'approved');`,
-        );
-      }
+      questions.forEach((q, idx) => pushQuestionSql({ ...q, grade: q.grade || gradeNum, subjectId: "math" }, exam.id, idx + 1, "azota"));
     }
   }
 
+  // 2. VinaTest Seed Data
+  if (fs.existsSync(VINATEST_SEED_PATH)) {
+    const vt = JSON.parse(fs.readFileSync(VINATEST_SEED_PATH, "utf-8"));
+    for (const doc of vt.documentRepository || []) {
+      const gradeNum = inferGradeNum(doc.grade, 12);
+      const examHash = computeContentFingerprint(`${doc.title}|${gradeNum}|${doc.subjectId || "math"}`);
+      examsCount++;
+      lines.push(
+        `INSERT OR IGNORE INTO exams (id, slug, content_hash, tenant_id, visibility_scope, approval_status, author_uid, author_name, title, stage, grade, subject_id, purpose_label, year, source_type, origin_source, duration_minutes, question_count, external_pdf_url, external_word_url) VALUES (${sqlEscape(doc.id)}, ${sqlEscape(doc.id)}, ${sqlEscape(examHash)}, 'tks-national', 'federated_global', 'approved', 'system', ${sqlEscape(doc.authorName || "Toán Khai Sáng")}, ${sqlEscape(doc.title)}, ${sqlEscape(gradeStage(gradeNum))}, ${gradeNum}, ${sqlEscape(doc.subjectId || "math")}, ${sqlEscape(doc.sourceType || "")}, ${doc.year ? Number(doc.year) : "NULL"}, 'reference', 'vinatest', ${Number(doc.durationMinutes || 90)}, ${Number(doc.questionCount || 0)}, ${sqlEscape(doc.pdfUrl || null)}, ${sqlEscape(doc.wordUrl || null)});`,
+      );
+    }
+    (vt.questions || []).forEach((q, idx) => pushQuestionSql(q, null, idx + 1, "vinatest"));
+  }
+
+  // 3. 2,067 Catalog Entries (first 250 representative index entries if catalog exists; full 2067 importable via API)
+  if (fs.existsSync(CATALOG_2067_PATH)) {
+    const cat = JSON.parse(fs.readFileSync(CATALOG_2067_PATH, "utf-8"));
+    const entries = [...(cat.thptExams || []), ...(cat.dgnlExams || [])];
+    for (const e of entries) {
+      const slug = String(e.slug || "");
+      if (!slug) continue;
+      const hash = computeContentFingerprint(slug);
+      const id = `cat-${hash}`;
+      const gradeNum = inferGradeNum(slug, 12);
+      const yearMatch = slug.match(/20[12][0-9]/g);
+      const year = yearMatch ? Number.parseInt(yearMatch[yearMatch.length - 1], 10) : null;
+      const title = (slug.split("/").pop() || slug).replace(/^dap-an-va-giai-thich-/i, "").replace(/-/g, " ");
+      examsCount++;
+      lines.push(
+        `INSERT OR IGNORE INTO exams (id, slug, content_hash, tenant_id, visibility_scope, approval_status, author_uid, author_name, title, stage, grade, subject_id, year, source_type, origin_source, duration_minutes, external_pdf_url) VALUES (${sqlEscape(id)}, ${sqlEscape(slug)}, ${sqlEscape(hash)}, 'tks-national', 'federated_global', 'approved', 'system', 'Kho Đề 2.067', ${sqlEscape(title)}, ${sqlEscape(gradeStage(gradeNum))}, ${gradeNum}, ${sqlEscape(e.subjectId || "math")}, ${year ?? "NULL"}, 'legacy_import', 'dol_catalog', 90, ${sqlEscape(e.pdfPageUrl || null)});`,
+      );
+    }
+  }
+
+  // 4. vnEdu Seed Data
   if (fs.existsSync(VNEDU_SEED_PATH)) {
     const vnedu = JSON.parse(fs.readFileSync(VNEDU_SEED_PATH, "utf-8"));
     for (const c of vnedu.children || []) {
@@ -144,7 +262,7 @@ function main() {
     "utf-8",
   );
 
-  console.log(`[CF Migrate] Wrote ${lines.length} SQL lines -> ${path.relative(ROOT, OUT_SQL_PATH)}`);
+  console.log(`[CF Migrate] Standardized v2: ${examsCount} exams, ${questionsCount} questions (${lines.length} SQL lines) -> ${path.relative(ROOT, OUT_SQL_PATH)}`);
   console.log(`[CF Migrate] Discovered ${manifest.length} external media URLs -> ${path.relative(ROOT, OUT_MANIFEST_PATH)}`);
 
   if (process.argv.includes("--execute-d1")) {

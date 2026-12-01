@@ -4,6 +4,12 @@
  * Deploy: `npm run build && npx wrangler deploy`
  */
 
+import {
+  ensureCanonicalLibrarySchema,
+  handleWorkerLibraryRoutes,
+  type LibraryWorkerBindings,
+} from "./infrastructure/cloudflare/libraryWorkerRoutes";
+
 // =============================================================================
 // 1. CLOUDFLARE EDGE BINDING TYPES (Self-contained, zero external type deps)
 // =============================================================================
@@ -76,6 +82,9 @@ export interface Env {
   GEMINI_API_KEY?: string;
   PAYMENT_WEBHOOK_SECRET?: string;
   EMBED_SIGNING_SECRET?: string;
+  RESEND_API_KEY?: string;
+  RESEND_FROM_EMAIL?: string;
+  CLOUDFLARE_TURNSTILE_SECRET_KEY?: string;
   GOOGLE_FIREBASE_PROJECT_ID?: string;
   ALLOWED_ORIGINS?: string;
   R2_PUBLIC_BASE_URL?: string;
@@ -90,7 +99,10 @@ const DEFAULT_FIREBASE_PROJECT_ID = "gen-lang-client-0581314937";
 const FIREBASE_JWKS_URL =
   "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 const JWKS_CACHE_KEY = "auth:firebase_jwks_v1";
+const ADMIN_COOKIE_NAME = "tks_admin_session";
+const ADMIN_SESSION_TTL_SEC = 8 * 3600;
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+const ISOLATE_RATE_LIMIT = new Map<string, { count: number; resetAt: number }>();
 
 interface VerifiedFirebaseUser {
   uid: string;
@@ -172,6 +184,7 @@ function buildCorsHeaders(request: Request, env: Env): Record<string, string> {
       origin.endsWith(".pages.dev"))
   ) {
     headers["Access-Control-Allow-Origin"] = origin;
+    headers["Access-Control-Allow-Credentials"] = "true";
     headers["Vary"] = "Origin";
   }
   return headers;
@@ -321,15 +334,56 @@ async function verifyHmacSha256Hex(
   return timingSafeEqualStr(computed, expectedHex);
 }
 
-async function authenticateRequest(request: Request, env: Env): Promise<AuthContext> {
-  const token = extractBearerToken(request.headers.get("Authorization"));
-  if (!token) {
-    return { isAdminToken: false, firebaseUser: null };
+function parseCookie(cookieHeader: string | null, name: string): string {
+  if (!cookieHeader) return "";
+  const parts = cookieHeader.split(";");
+  for (const part of parts) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
   }
+  return "";
+}
+
+async function createAdminSessionCookie(env: Env, request: Request): Promise<string> {
+  const secret = (env.ADMIN_TOKEN || "").trim();
+  const exp = Math.floor(Date.now() / 1000) + ADMIN_SESSION_TTL_SEC;
+  const payload = `admin.${exp}`;
+  const sig = await signHmacSha256Hex(secret, payload);
+  const value = `${payload}.${sig.slice(0, 32)}`;
+  const isHttps = new URL(request.url).protocol === "https:";
+  const secureFlag = isHttps ? " Secure;" : "";
+  return `${ADMIN_COOKIE_NAME}=${encodeURIComponent(value)}; HttpOnly;${secureFlag} SameSite=Strict; Path=/api; Max-Age=${ADMIN_SESSION_TTL_SEC}`;
+}
+
+function clearAdminSessionCookie(request: Request): string {
+  const isHttps = new URL(request.url).protocol === "https:";
+  const secureFlag = isHttps ? " Secure;" : "";
+  return `${ADMIN_COOKIE_NAME}=; HttpOnly;${secureFlag} SameSite=Strict; Path=/api; Max-Age=0`;
+}
+
+async function verifyAdminSessionCookie(request: Request, env: Env): Promise<boolean> {
+  const secret = (env.ADMIN_TOKEN || "").trim();
+  if (!secret) return false;
+  const raw = parseCookie(request.headers.get("Cookie"), ADMIN_COOKIE_NAME);
+  if (!raw) return false;
+  const parts = raw.split(".");
+  if (parts.length !== 3 || parts[0] !== "admin") return false;
+  const exp = Number(parts[1]);
+  if (!Number.isFinite(exp) || exp <= Math.floor(Date.now() / 1000)) return false;
+  const payload = `${parts[0]}.${parts[1]}`;
+  const expected = (await signHmacSha256Hex(secret, payload)).slice(0, 32);
+  return timingSafeEqualStr(parts[2], expected);
+}
+
+async function authenticateRequest(request: Request, env: Env): Promise<AuthContext> {
   const configuredAdminToken = (env.ADMIN_TOKEN || "").trim();
-  const isAdminToken =
-    configuredAdminToken.length > 0 && timingSafeEqualStr(token, configuredAdminToken);
-  if (isAdminToken) {
+  const token = extractBearerToken(request.headers.get("Authorization"));
+
+  if (token && configuredAdminToken.length > 0 && timingSafeEqualStr(token, configuredAdminToken)) {
     return {
       isAdminToken: true,
       firebaseUser: {
@@ -339,6 +393,22 @@ async function authenticateRequest(request: Request, env: Env): Promise<AuthCont
         name: "Quản trị viên Edge",
       },
     };
+  }
+
+  if (await verifyAdminSessionCookie(request, env)) {
+    return {
+      isAdminToken: true,
+      firebaseUser: {
+        uid: "edge-admin-cookie",
+        email: ROOT_ADMIN_EMAIL,
+        emailVerified: true,
+        name: "Quản trị viên Edge",
+      },
+    };
+  }
+
+  if (!token) {
+    return { isAdminToken: false, firebaseUser: null };
   }
   const projectId = env.GOOGLE_FIREBASE_PROJECT_ID || DEFAULT_FIREBASE_PROJECT_ID;
   const firebaseUser = await verifyFirebaseBearerToken(token, projectId, env.KV);
@@ -358,7 +428,7 @@ async function isAdminAuthorized(env: Env, authCtx: AuthContext): Promise<boolea
 
 /**
  * Central middleware protecting all mutating routes (POST, PUT, DELETE, /api/upload).
- * Enforces Authorization: Bearer <ADMIN_TOKEN> for strict admin/upload endpoints
+ * Enforces Authorization: Bearer <ADMIN_TOKEN> or valid HttpOnly admin cookie for strict admin/upload endpoints
  * and authenticated Bearer token (ADMIN_TOKEN or verified Firebase JWT) for interactive routes.
  */
 function requireMutationAuth(
@@ -373,10 +443,16 @@ function requireMutationAuth(
   if (!isMutation) return null;
 
   // Webhook endpoint uses HMAC X-Webhook-Signature verification inside handler;
-  // Auth verify endpoint performs its own explicit ADMIN_TOKEN verification.
-  if (pathname === "/api/cf/webhooks/vietqr" || pathname === "/api/auth/verify") return null;
+  // Auth verify & logout perform explicit cookie/token handling.
+  if (
+    pathname === "/api/cf/webhooks/vietqr" ||
+    pathname === "/api/auth/verify" ||
+    pathname === "/api/auth/logout"
+  ) {
+    return null;
+  }
 
-  // Strict ADMIN_TOKEN enforcement for R2 file upload/delete and D1 /api/items CRUD
+  // Strict ADMIN_TOKEN / Admin Cookie enforcement for R2 file upload/delete and D1 /api/items CRUD
   if (
     pathname === "/api/upload" ||
     pathname.startsWith("/api/files/") ||
@@ -391,7 +467,7 @@ function requireMutationAuth(
     }
     if (!authCtx.isAdminToken) {
       return jsonResponse(
-        { success: false, error: "Unauthorized: Yêu cầu Authorization: Bearer <ADMIN_TOKEN> hợp lệ." },
+        { success: false, error: "Unauthorized: Yêu cầu phiên Quản trị (ADMIN_TOKEN) hợp lệ." },
         401,
         cors,
       );
@@ -410,23 +486,121 @@ function requireMutationAuth(
   return null;
 }
 
+function getDefaultEdgeCache(): Cache | null {
+  try {
+    const c = (caches as unknown as { default?: Cache })?.default;
+    return c || null;
+  } catch {
+    return null;
+  }
+}
+
+async function matchEdgeCache(request: Request): Promise<Response | null> {
+  const cache = getDefaultEdgeCache();
+  if (!cache || request.method !== "GET") return null;
+  try {
+    const hit = await cache.match(new Request(request.url, { method: "GET" }));
+    return hit || null;
+  } catch {
+    return null;
+  }
+}
+
+function putEdgeCache(
+  ctx: ExecutionContext,
+  request: Request,
+  response: Response,
+  cacheControl: string,
+): void {
+  const cache = getDefaultEdgeCache();
+  if (!cache || request.method !== "GET" || !response.ok) return;
+  try {
+    const cloneHeaders = new Headers(response.headers);
+    cloneHeaders.set("Cache-Control", cacheControl);
+    const cacheable = new Response(response.clone().body, {
+      status: response.status,
+      headers: cloneHeaders,
+    });
+    ctx.waitUntil(
+      cache.put(new Request(request.url, { method: "GET" }), cacheable).catch(() => undefined),
+    );
+  } catch {
+    // Ignore non-cacheable runtime environments
+  }
+}
+
+function invalidateEdgeCaches(
+  ctx: ExecutionContext,
+  env: Env,
+  requestOrigin: string,
+  kvKeys: string[],
+  edgePaths: string[] = [],
+): void {
+  const uniqueKv = Array.from(new Set(kvKeys.filter(Boolean)));
+  const cache = getDefaultEdgeCache();
+  const tasks: Promise<unknown>[] = uniqueKv.map((k) => env.KV.delete(k).catch(() => undefined));
+  if (cache && edgePaths.length > 0) {
+    for (const p of edgePaths) {
+      const targetUrl = `${requestOrigin}${p}`;
+      tasks.push(cache.delete(new Request(targetUrl, { method: "GET" })).catch(() => undefined));
+    }
+  }
+  if (tasks.length > 0) {
+    ctx.waitUntil(Promise.all(tasks));
+  }
+}
+
 function invalidateKvKeys(ctx: ExecutionContext, kv: KVNamespace, keys: string[]): void {
   const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
   if (uniqueKeys.length === 0) return;
   ctx.waitUntil(Promise.all(uniqueKeys.map((k) => kv.delete(k).catch(() => undefined))));
 }
 
-async function checkRateLimit(
-  kv: KVNamespace,
-  key: string,
-  limitPerMinute: number,
-): Promise<boolean> {
-  const bucketKey = `rl:${key}:${Math.floor(Date.now() / 60000)}`;
-  const raw = await kv.get(bucketKey);
-  const current = raw ? Number(raw) : 0;
-  if (current >= limitPerMinute) return false;
-  await kv.put(bucketKey, String(current + 1), { expirationTtl: 120 });
+/**
+ * Zero-KV-write sliding-window rate limiter per Worker isolate.
+ * Avoids exhausting Cloudflare KV Free tier's 1,000 writes/day limit on burst traffic.
+ */
+function checkRateLimit(key: string, limitPerMinute: number): boolean {
+  const now = Date.now();
+  if (ISOLATE_RATE_LIMIT.size > 2000) {
+    for (const [k, entry] of ISOLATE_RATE_LIMIT.entries()) {
+      if (entry.resetAt <= now) ISOLATE_RATE_LIMIT.delete(k);
+    }
+  }
+  const existing = ISOLATE_RATE_LIMIT.get(key);
+  if (!existing || existing.resetAt <= now) {
+    ISOLATE_RATE_LIMIT.set(key, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (existing.count >= limitPerMinute) return false;
+  existing.count += 1;
   return true;
+}
+
+async function verifyTurnstileIfConfigured(
+  token: unknown,
+  remoteIp: string | null,
+  env: Env,
+): Promise<boolean> {
+  const secret = (env.CLOUDFLARE_TURNSTILE_SECRET_KEY || "").trim();
+  if (!secret) return true;
+  const responseToken = typeof token === "string" ? token.trim() : "";
+  if (!responseToken) return false;
+  try {
+    const form = new URLSearchParams();
+    form.set("secret", secret);
+    form.set("response", responseToken);
+    if (remoteIp) form.set("remoteip", remoteIp);
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      body: form,
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { success?: boolean };
+    return Boolean(data.success);
+  } catch {
+    return false;
+  }
 }
 
 function sanitizeUploadKey(rawName: string): string {
@@ -464,11 +638,16 @@ async function callGeminiGenerateContent(params: {
   apiKey: string;
   model: string;
   prompt: string;
+  systemInstruction?: string;
+  contents?: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }>;
   responseMimeType?: "application/json" | "text/plain";
 }): Promise<string> {
   const body: Record<string, unknown> = {
-    contents: [{ role: "user", parts: [{ text: params.prompt }] }],
+    contents: params.contents || [{ role: "user", parts: [{ text: params.prompt }] }],
   };
+  if (params.systemInstruction) {
+    body.systemInstruction = { parts: [{ text: params.systemInstruction }] };
+  }
   if (params.responseMimeType) {
     body.generationConfig = { responseMimeType: params.responseMimeType };
   }
@@ -495,6 +674,104 @@ async function callGeminiGenerateContent(params: {
     throw new Error("Gemini API không trả về nội dung.");
   }
   return reply;
+}
+
+async function callGeminiStreamResponse(params: {
+  apiKey: string;
+  model: string;
+  systemInstruction?: string;
+  contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }>;
+  cors: Record<string, string>;
+  onComplete?: (fullText: string) => void;
+}): Promise<Response> {
+  const body: Record<string, unknown> = {
+    contents: params.contents,
+  };
+  if (params.systemInstruction) {
+    body.systemInstruction = { parts: [{ text: params.systemInstruction }] };
+  }
+  const upstream = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(params.model)}:streamGenerateContent?alt=sse`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": params.apiKey,
+      },
+      body: JSON.stringify(body),
+    },
+  );
+  if (!upstream.ok || !upstream.body) {
+    const errText = await upstream.text().catch(() => "");
+    throw new Error(`Gemini Stream HTTP ${upstream.status}: ${errText.slice(0, 200)}`);
+  }
+
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  let fullText = "";
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const reader = upstream.body!.getReader();
+      let buffer = "";
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith("data:")) continue;
+            const jsonStr = line.slice(5).trim();
+            if (!jsonStr || jsonStr === "[DONE]") continue;
+            try {
+              const parsed = JSON.parse(jsonStr) as {
+                candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+              };
+              const delta = parsed.candidates?.[0]?.content?.parts?.[0]?.text || "";
+              if (delta) {
+                fullText += delta;
+                controller.enqueue(
+                  encoder.encode(`data: ${JSON.stringify({ delta, model: params.model })}\n\n`),
+                );
+              }
+            } catch {
+              // Ignore partial SSE JSON fragments
+            }
+          }
+        }
+        const trimmed = fullText.trim();
+        if (trimmed && params.onComplete) {
+          params.onComplete(trimmed);
+        }
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ done: true, reply: trimmed, model: params.model })}\n\n`,
+          ),
+        );
+      } catch (err) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ error: err instanceof Error ? err.message : "Stream error" })}\n\n`,
+          ),
+        );
+      } finally {
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      ...params.cors,
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
+  });
 }
 
 // =============================================================================
@@ -541,11 +818,14 @@ export default {
       );
     }
 
-    // Public R2 Asset Streaming: GET /api/files/* & alias GET /api/cf/media/*
+    // Public R2 Asset Streaming: GET /api/files/* & alias GET /api/cf/media/* (Cache API -> R2)
     if (
       request.method === "GET" &&
       (pathname.startsWith("/api/files/") || pathname.startsWith("/api/cf/media/"))
     ) {
+      const edgeHit = await matchEdgeCache(request);
+      if (edgeHit) return edgeHit;
+
       const prefix = pathname.startsWith("/api/files/") ? "/api/files/" : "/api/cf/media/";
       const objectKey = decodeURIComponent(pathname.slice(prefix.length)).replace(/^\/+/, "");
       if (!objectKey || objectKey.includes("..")) {
@@ -564,18 +844,30 @@ export default {
       }
       headers.set("etag", obj.httpEtag);
       headers.set("Cache-Control", "public, max-age=86400");
-      return new Response(obj.body, {
+      const resp = new Response(obj.body, {
         status: 200,
         headers,
       });
+      putEdgeCache(ctx, request, resp, "public, max-age=86400");
+      return resp;
     }
 
-    // List D1 Items with KV Cache (GET /api/items)
+    // List D1 Items with Edge Cache API -> KV -> D1
     if (request.method === "GET" && pathname === "/api/items") {
+      const edgeHit = await matchEdgeCache(request);
+      if (edgeHit) return edgeHit;
+
       const cacheKey = "cache:items:all";
       const cached = await env.KV.get<unknown[]>(cacheKey, "json");
       if (cached) {
-        return jsonResponse({ source: "KV_CACHE", data: cached }, 200, cors);
+        const resp = jsonResponse(
+          { source: "KV_CACHE", data: cached },
+          200,
+          cors,
+          { "Cache-Control": "public, max-age=30, stale-while-revalidate=60" },
+        );
+        putEdgeCache(ctx, request, resp, "public, max-age=30, stale-while-revalidate=60");
+        return resp;
       }
       const { results } = await env.DB.prepare("SELECT * FROM items ORDER BY id DESC").all();
       ctx.waitUntil(
@@ -583,7 +875,14 @@ export default {
           () => undefined,
         ),
       );
-      return jsonResponse({ source: "D1_DATABASE", data: results || [] }, 200, cors);
+      const resp = jsonResponse(
+        { source: "D1_DATABASE", data: results || [] },
+        200,
+        cors,
+        { "Cache-Control": "public, max-age=30, stale-while-revalidate=60" },
+      );
+      putEdgeCache(ctx, request, resp, "public, max-age=30, stale-while-revalidate=60");
+      return resp;
     }
 
     // List R2 Media Assets (KV Read-Through Cache)
@@ -604,11 +903,18 @@ export default {
       return jsonResponse({ ok: true, files, cached: false }, 200, cors);
     }
 
-    // Infrastructure Snapshot (KV Cached)
+    // Infrastructure Snapshot (Edge Cache API -> KV -> D1)
     if (request.method === "GET" && pathname === "/api/cf/snapshot") {
+      const edgeHit = await matchEdgeCache(request);
+      if (edgeHit) return edgeHit;
+
       const cached = await env.KV.get<Record<string, unknown>>("cache:snapshot", "json");
       if (cached) {
-        return jsonResponse(cached, 200, cors);
+        const resp = jsonResponse(cached, 200, cors, {
+          "Cache-Control": "public, max-age=20, stale-while-revalidate=40",
+        });
+        putEdgeCache(ctx, request, resp, "public, max-age=20, stale-while-revalidate=40");
+        return resp;
       }
 
       const [tenants, learners, exams, questions, media, live, aiAgg] = await Promise.all([
@@ -645,7 +951,11 @@ export default {
           () => undefined,
         ),
       );
-      return jsonResponse(snapshot, 200, cors);
+      const resp = jsonResponse(snapshot, 200, cors, {
+        "Cache-Control": "public, max-age=20, stale-while-revalidate=40",
+      });
+      putEdgeCache(ctx, request, resp, "public, max-age=20, stale-while-revalidate=40");
+      return resp;
     }
 
     // Live Sessions List (KV Cached)
@@ -748,9 +1058,47 @@ export default {
 
     const user = authCtx.firebaseUser;
 
+    if (pathname.startsWith("/api/cf/library")) {
+      const adminOk = await isAdminAuthorized(env, authCtx);
+      const libResp = await handleWorkerLibraryRoutes({
+        request,
+        pathname,
+        url,
+        env: env as unknown as LibraryWorkerBindings,
+        ctx,
+        cors,
+        user: user ? { uid: user.uid, email: user.email, name: user.name } : null,
+        isAdmin: adminOk,
+        jsonResponse,
+        invalidateKvKeys: (execCtx, kv, keys) =>
+          invalidateKvKeys(execCtx as ExecutionContext, kv as unknown as KVNamespace, keys),
+      });
+      if (libResp) return libResp;
+    }
+
     // -------------------------------------------------------------------------
-    // B2. ADMIN_TOKEN VERIFY & ITEMS CRUD (D1 + KV CACHE INVALIDATION)
+    // B2. ADMIN_TOKEN VERIFY / SESSION COOKIE & ITEMS CRUD (D1 + CACHE API + KV)
     // -------------------------------------------------------------------------
+
+    if (request.method === "GET" && pathname === "/api/auth/session") {
+      return jsonResponse(
+        {
+          authenticated: authCtx.isAdminToken,
+          configured: Boolean((env.ADMIN_TOKEN || "").trim()),
+        },
+        200,
+        cors,
+      );
+    }
+
+    if (request.method === "POST" && pathname === "/api/auth/logout") {
+      return jsonResponse(
+        { success: true },
+        200,
+        cors,
+        { "Set-Cookie": clearAdminSessionCookie(request) },
+      );
+    }
 
     if (request.method === "POST" && pathname === "/api/auth/verify") {
       if (!env.ADMIN_TOKEN) {
@@ -760,9 +1108,25 @@ export default {
           cors,
         );
       }
-      return authCtx.isAdminToken
-        ? jsonResponse({ success: true }, 200, cors)
-        : jsonResponse({ success: false, error: "Sai Admin Token" }, 401, cors);
+      const turnstileHeader = request.headers.get("CF-Turnstile-Token");
+      if (
+        !(await verifyTurnstileIfConfigured(
+          turnstileHeader,
+          request.headers.get("CF-Connecting-IP"),
+          env,
+        ))
+      ) {
+        return jsonResponse(
+          { success: false, error: "Xác minh Turnstile chống bot không thành công." },
+          403,
+          cors,
+        );
+      }
+      if (!authCtx.isAdminToken) {
+        return jsonResponse({ success: false, error: "Sai Admin Token" }, 401, cors);
+      }
+      const cookie = await createAdminSessionCookie(env, request);
+      return jsonResponse({ success: true }, 200, cors, { "Set-Cookie": cookie });
     }
 
     if (pathname === "/api/items" && request.method === "POST") {
@@ -780,7 +1144,7 @@ export default {
         .bind(title, String(body.description || "").slice(0, 2000), String(body.image_url || "").slice(0, 500))
         .run();
 
-      invalidateKvKeys(ctx, env.KV, ["cache:items:all"]);
+      invalidateEdgeCaches(ctx, env, url.origin, ["cache:items:all"], ["/api/items"]);
       return jsonResponse({ success: true, meta: res.meta }, 201, cors);
     }
 
@@ -800,7 +1164,7 @@ export default {
         .bind(title, String(body.description || "").slice(0, 2000), String(body.image_url || "").slice(0, 500), id)
         .run();
 
-      invalidateKvKeys(ctx, env.KV, ["cache:items:all"]);
+      invalidateEdgeCaches(ctx, env, url.origin, ["cache:items:all"], ["/api/items"]);
       return jsonResponse({ success: true }, 200, cors);
     }
 
@@ -809,7 +1173,7 @@ export default {
       if (!id) return jsonResponse({ error: "Thiếu id" }, 400, cors);
 
       await env.DB.prepare("DELETE FROM items WHERE id = ?").bind(id).run();
-      invalidateKvKeys(ctx, env.KV, ["cache:items:all"]);
+      invalidateEdgeCaches(ctx, env, url.origin, ["cache:items:all"], ["/api/items"]);
       return jsonResponse({ success: true }, 200, cors);
     }
 
@@ -859,7 +1223,13 @@ export default {
         .bind(`asset-${uniqueId.slice(0, 12)}`, tenantId, objectKey, publicUrl, contentType, buffer.byteLength, digest)
         .run();
 
-      invalidateKvKeys(ctx, env.KV, ["cache:files_list", "cache:snapshot"]);
+      invalidateEdgeCaches(
+        ctx,
+        env,
+        url.origin,
+        ["cache:files_list", "cache:snapshot"],
+        ["/api/cf/snapshot"],
+      );
       return jsonResponse(
         {
           ok: true,
@@ -883,7 +1253,13 @@ export default {
       }
       await env.R2.delete(objectKey);
       await env.DB.prepare("DELETE FROM media_assets WHERE object_key = ?").bind(objectKey).run();
-      invalidateKvKeys(ctx, env.KV, ["cache:files_list", "cache:snapshot"]);
+      invalidateEdgeCaches(
+        ctx,
+        env,
+        url.origin,
+        ["cache:files_list", "cache:snapshot"],
+        [`/api/files/${objectKey}`, "/api/cf/snapshot"],
+      );
       return jsonResponse({ ok: true, deletedKey: objectKey }, 200, cors);
     }
 
@@ -938,6 +1314,7 @@ export default {
       if (!(await isAdminAuthorized(env, authCtx))) {
         return jsonResponse({ error: "Chỉ Quản trị viên mới có quyền nạp D1 Seed." }, 403, cors);
       }
+      await ensureCanonicalLibrarySchema(env.DB as unknown as LibraryWorkerBindings["DB"]);
       await env.DB.prepare(
         `INSERT OR IGNORE INTO tenants (id, slug, name, org_type, active_stages)
          VALUES ('tks-national', 'toankhaisang-hub', 'Hệ sinh thái Toán Khai Sáng Toàn quốc', 'national_hub', '["preschool","primary","middle","high"]')`,
@@ -1283,12 +1660,12 @@ export default {
     }
 
     // -------------------------------------------------------------------------
-    // H. EDGE AI ROUTES (Gemini REST + KV & D1 Two-Tier Cache + Rate Limit)
+    // H. EDGE AI & COMMUNICATION ROUTES (Gemini REST + SSE + KV/D1 Cache + Resend)
     // -------------------------------------------------------------------------
 
     if (request.method === "POST" && pathname === "/api/ai-tutor") {
       const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
-      if (!(await checkRateLimit(env.KV, rateKey, 20))) {
+      if (!checkRateLimit(`ai-tutor:${rateKey}`, 25)) {
         return jsonResponse({ error: "Vượt giới hạn tốc độ hỏi Gia sư AI trong phút." }, 429, cors);
       }
       if (!env.GEMINI_API_KEY) {
@@ -1298,11 +1675,20 @@ export default {
         prompt?: string;
         question?: { id?: string; content?: string };
         followUpMessage?: string;
+        conversationHistory?: Array<{ role?: string; text?: string }>;
+        stream?: boolean;
       };
-      const isInitialHint = !body.followUpMessage && Boolean(body.question?.id);
-      const cacheKey = await sha256Hex(
-        `${body.question?.id || ""}:${body.followUpMessage || body.prompt || ""}`,
-      );
+      const basePrompt = String(body.prompt || "").trim();
+      const followUp = String(body.followUpMessage || "").trim();
+      if (!basePrompt && !followUp) {
+        return jsonResponse({ error: "Thiếu nội dung câu hỏi hoặc prompt Gia sư AI." }, 400, cors);
+      }
+
+      const wantsStream =
+        Boolean(body.stream) ||
+        (request.headers.get("Accept") || "").includes("text/event-stream");
+      const isInitialHint = !followUp && Boolean(body.question?.id);
+      const cacheKey = await sha256Hex(`${body.question?.id || ""}::${basePrompt}`);
 
       if (isInitialHint) {
         const kvCached = await env.KV.get(`ai:${cacheKey}`);
@@ -1321,22 +1707,69 @@ export default {
         }
       }
 
-      const modelName = body.followUpMessage ? "gemini-3.1-flash-lite" : "gemini-4-hydrogen";
+      const systemInstruction = `Bạn là Gia sư Socratic chuyên sâu của nền tảng Toán Khai Sáng (toankhaisang.app).
+Nguyên tắc sư phạm BẮT BUỘC:
+1. Trả lời bằng tiếng Việt rõ ràng, thân thiện, chuẩn thuật ngữ SGK Việt Nam 2018 (2025–2026).
+2. Khi được hỏi gợi ý lần đầu (chưa phải câu hỏi yêu cầu chốt đáp án cuối), hướng dẫn đúng 3 nấc Socratic:
+   - Nấc 1 (Nhận diện giả thiết): Chỉ ra từ khóa, dữ kiện quan trọng nhất trong đề bài.
+   - Nấc 2 (Câu hỏi gợi mở): Đặt 1–2 câu hỏi dẫn dắt ngắn giúp học sinh tự nhớ lại công thức/định lý của dạng toán.
+   - Nấc 3 (Hướng biến đổi & Bẫy phòng thi): Nêu bước biến đổi mấu chốt và cảnh báo bẫy hay sai — KHÔNG tiết lộ thẳng chữ cái đáp án cuối (A/B/C/D) ở lượt gợi ý đầu tiên trừ khi học sinh hỏi tiếp để kiểm tra hoặc yêu cầu chốt đáp án.
+3. Ở các lượt hỏi tiếp theo (follow-up), giải đáp trực tiếp vào vướng mắc học sinh vừa nêu.
+4. Mọi biểu thức toán học PHẢI bọc trong LaTeX inline $...$ hoặc block $$...$$ chuẩn KaTeX.`;
+
+      const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
+      if (basePrompt) contents.push({ role: "user", parts: [{ text: basePrompt }] });
+      if (Array.isArray(body.conversationHistory)) {
+        for (const turn of body.conversationHistory) {
+          const text = String(turn?.text || "").trim();
+          if (!text) continue;
+          contents.push({ role: turn.role === "assistant" ? "model" : "user", parts: [{ text }] });
+        }
+      }
+      if (followUp) {
+        contents.push({
+          role: "user",
+          parts: [{ text: `Câu hỏi tiếp theo của học sinh: ${followUp}` }],
+        });
+      }
+
+      const useLite = Boolean(followUp && followUp.length < 180);
+      const modelName = useLite ? "gemini-3.1-flash-lite" : "gemini-4-hydrogen";
+
+      const persistInitialCache = (replyText: string) => {
+        if (!isInitialHint || !replyText) return;
+        ctx.waitUntil(
+          Promise.all([
+            env.KV.put(`ai:${cacheKey}`, replyText, { expirationTtl: 604800 }),
+            env.DB.prepare(
+              "INSERT OR IGNORE INTO ai_response_cache (cache_key, question_id, mode, model_used, response_text, hit_count, estimated_tokens_saved) VALUES (?, ?, 'socratic_3step', ?, ?, 1, 0)",
+            )
+              .bind(cacheKey, body.question?.id || null, modelName, replyText)
+              .run(),
+            env.KV.delete("cache:snapshot"),
+          ]).catch(() => undefined),
+        );
+      };
+
       try {
+        if (wantsStream) {
+          return await callGeminiStreamResponse({
+            apiKey: env.GEMINI_API_KEY,
+            model: modelName,
+            systemInstruction,
+            contents,
+            cors,
+            onComplete: persistInitialCache,
+          });
+        }
         const reply = await callGeminiGenerateContent({
           apiKey: env.GEMINI_API_KEY,
           model: modelName,
-          prompt: body.followUpMessage || body.prompt || "",
+          prompt: followUp || basePrompt,
+          systemInstruction,
+          contents,
         });
-        if (isInitialHint) {
-          await env.KV.put(`ai:${cacheKey}`, reply, { expirationTtl: 604800 });
-          await env.DB.prepare(
-            "INSERT OR IGNORE INTO ai_response_cache (cache_key, question_id, mode, model_used, response_text, hit_count, estimated_tokens_saved) VALUES (?, ?, 'socratic_3step', ?, ?, 1, 0)",
-          )
-            .bind(cacheKey, body.question?.id || null, modelName, reply)
-            .run();
-          invalidateKvKeys(ctx, env.KV, ["cache:snapshot"]);
-        }
+        persistInitialCache(reply);
         return jsonResponse({ reply, cached: false, model: modelName }, 200, cors);
       } catch (err) {
         return jsonResponse(
@@ -1345,6 +1778,200 @@ export default {
           cors,
         );
       }
+    }
+
+    if (request.method === "POST" && pathname === "/api/ai-remix-question") {
+      const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
+      if (!checkRateLimit(`ai-remix:${rateKey}`, 15)) {
+        return jsonResponse({ error: "Vượt giới hạn tốc độ biên soạn AI trong phút." }, 429, cors);
+      }
+      if (!env.GEMINI_API_KEY) {
+        return jsonResponse({ error: "GEMINI_API_KEY chưa được cấu hình trong Cloudflare Secrets." }, 503, cors);
+      }
+      const body = (await request.json()) as {
+        sourceQuestion?: {
+          subjectId?: string;
+          grade?: string;
+          chapter?: string;
+          topic?: string;
+          questionCategory?: string;
+          difficulty?: string;
+          format?: string;
+          content?: string;
+          explanation?: string;
+        };
+        remixMode?: string;
+        targetFormat?: string;
+        targetDifficulty?: string;
+        secondTopic?: string;
+        teacherNote?: string;
+      };
+      if (!body.sourceQuestion?.content) {
+        return jsonResponse({ error: "Thiếu nội dung câu hỏi gốc để tái tạo." }, 400, cors);
+      }
+      const targetFormat = body.targetFormat || body.sourceQuestion.format || "mcq";
+      const targetDifficulty = body.targetDifficulty || body.sourceQuestion.difficulty || "van_dung";
+      const modeInstruction =
+        body.remixMode === "cross_topic_synthesis"
+          ? `PHỐI TRỘN LIÊN CHỦ ĐỀ: Kết hợp dạng toán gốc ("${body.sourceQuestion.questionCategory || body.sourceQuestion.topic || ""}") với chủ đề "${body.secondTopic || "Cực trị / Xác suất"}".`
+          : body.remixMode === "format_transform"
+            ? `CHUYỂN ĐỔI ĐỊNH DẠNG sang "${targetFormat}".`
+            : "TÁI TẠO BIẾN THỂ MỚI: Thay đổi số liệu, hàm số hoặc ngữ cảnh thực tế nhưng giữ nguyên phương pháp giải.";
+
+      const prompt = `Bạn là Chuyên gia Khảo thí Toán Khai Sáng (GDPT 2018). Hãy tạo 1 câu hỏi MỚI hoàn toàn chính xác từ câu hỏi gốc dưới đây.
+NHIỆM VỤ: ${modeInstruction}
+Định dạng: "${targetFormat}" | Độ khó: "${targetDifficulty}"
+${body.teacherNote ? `Lưu ý giáo viên: ${body.teacherNote}` : ""}
+CÂU HỎI GỐC (${body.sourceQuestion.subjectId || "math"} - ${body.sourceQuestion.grade || "GRADE_12"}):
+${body.sourceQuestion.content}
+Lời giải gốc: ${body.sourceQuestion.explanation || ""}
+
+Trả về JSON đúng cấu trúc:
+{
+  "content": "...",
+  "questionCategory": "...",
+  "crossTopics": ["..."],
+  "options": [{"id":"A","text":"..."},{"id":"B","text":"..."},{"id":"C","text":"..."},{"id":"D","text":"..."}],
+  "correctOptionId": "A",
+  "statements": [{"id":"a","text":"...","isTrue":true,"explanation":"..."}],
+  "shortAnswerValue": "",
+  "structuredExplanation": { "givenInfo": "...", "conceptHint": "...", "stepByStep": "...", "commonTrap": "..." }
+}`;
+      try {
+        const rawJson = await callGeminiGenerateContent({
+          apiKey: env.GEMINI_API_KEY,
+          model: "gemini-4-hydrogen",
+          prompt,
+          responseMimeType: "application/json",
+        });
+        return jsonResponse({ remixedQuestion: safeJsonParse(rawJson, {}) }, 200, cors);
+      } catch (err) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : "Lỗi AI tái tạo câu hỏi." },
+          502,
+          cors,
+        );
+      }
+    }
+
+    if (request.method === "POST" && pathname === "/api/ai-grade-submission") {
+      const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
+      if (!checkRateLimit(`ai-grade:${rateKey}`, 20)) {
+        return jsonResponse({ error: "Vượt giới hạn tốc độ chấm bài AI trong phút." }, 429, cors);
+      }
+      if (!env.GEMINI_API_KEY) {
+        return jsonResponse({ error: "GEMINI_API_KEY chưa được cấu hình trong Cloudflare Secrets." }, 503, cors);
+      }
+      const body = (await request.json()) as {
+        assignmentTitle?: string;
+        studentName?: string;
+        essayExplanation?: string;
+        autoScore10?: number;
+        questionsSummary?: Array<{
+          index: number;
+          content: string;
+          studentAnswer: string;
+          canonicalAnswer: string;
+          canonicalExplanation: string;
+        }>;
+      };
+      if (!Array.isArray(body.questionsSummary) || body.questionsSummary.length === 0) {
+        return jsonResponse({ error: "Thiếu dữ liệu bài làm để AI chấm điểm." }, 400, cors);
+      }
+
+      const wrongOrOpen = body.questionsSummary.filter((item) => {
+        const stu = (item.studentAnswer || "").trim().replace(",", ".").toLowerCase();
+        const can = (item.canonicalAnswer || "").trim().replace(",", ".").toLowerCase();
+        return !stu || !can || stu !== can;
+      });
+      const itemsForAi =
+        wrongOrOpen.length > 0 ? wrongOrOpen.slice(0, 12) : body.questionsSummary.slice(0, 3);
+      const summaryText = itemsForAi
+        .map(
+          (item) =>
+            `Câu ${item.index}: ${item.content}\n- Học sinh: ${item.studentAnswer || "Chưa trả lời"}\n- Đáp án chuẩn: ${item.canonicalAnswer}\n- Lời giải: ${item.canonicalExplanation}`,
+        )
+        .join("\n\n");
+
+      const prompt = `Bạn là Trợ lý Chấm bài Học thuật Toán Khai Sáng. Đánh giá bài "${body.assignmentTitle || ""}" của học sinh ${body.studentName || ""}.
+Điểm trắc nghiệm: ${body.autoScore10 ?? 0}/10 (${wrongOrOpen.length}/${body.questionsSummary.length} câu cần phân tích).
+Bài tự luận thêm: ${body.essayExplanation || "(Không có)"}
+Chi tiết:
+${summaryText}
+
+Trả về JSON: { "aiScore10": number, "feedbackMarkdown": string }`;
+
+      try {
+        const rawJson = await callGeminiGenerateContent({
+          apiKey: env.GEMINI_API_KEY,
+          model: "gemini-4-hydrogen",
+          prompt,
+          responseMimeType: "application/json",
+        });
+        return jsonResponse(safeJsonParse(rawJson, { aiScore10: body.autoScore10 ?? 0, feedbackMarkdown: "" }), 200, cors);
+      } catch (err) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : "Lỗi AI chấm bài." },
+          502,
+          cors,
+        );
+      }
+    }
+
+    if (request.method === "POST" && pathname === "/api/parent-report/dispatch") {
+      const body = (await request.json()) as {
+        reportId?: string;
+        studentName?: string;
+        classroomName?: string;
+        avgScore10?: number;
+        teacherComment?: string;
+        strengths?: string;
+        weaknesses?: string;
+        parentEmail?: string;
+        reportUrl?: string;
+      };
+      if (!body.reportId || !body.studentName) {
+        return jsonResponse({ error: "Thiếu thông tin phiếu báo cáo học sinh." }, 400, cors);
+      }
+
+      const subject = `[Toán Khai Sáng] Phiếu đánh giá học tập của em ${body.studentName} - ${body.classroomName || ""}`;
+      const messageText = `Kính gửi Phụ huynh em ${body.studentName} (${body.classroomName || ""}),\n• Điểm trung bình hiện tại: ${body.avgScore10 ?? 0}/10\n${body.strengths ? `• Điểm mạnh: ${body.strengths}\n` : ""}${body.weaknesses ? `• Cần rèn thêm: ${body.weaknesses}\n` : ""}• Nhận xét của Thầy/Cô: ${body.teacherComment || ""}\n• Xem phiếu chi tiết tại: ${body.reportUrl || ""}`;
+
+      let emailDispatched = false;
+      const resendKey = (env.RESEND_API_KEY || "").trim();
+      const resendFrom = (env.RESEND_FROM_EMAIL || ROOT_ADMIN_EMAIL).trim();
+      if (resendKey && body.parentEmail) {
+        try {
+          const resp = await fetch("https://api.resend.com/emails", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${resendKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              from: resendFrom,
+              to: [body.parentEmail],
+              subject,
+              text: messageText,
+            }),
+          });
+          emailDispatched = resp.ok;
+        } catch {
+          emailDispatched = false;
+        }
+      }
+
+      const mailtoUrl = `mailto:${encodeURIComponent(body.parentEmail || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(messageText)}`;
+      return jsonResponse(
+        {
+          emailDispatched,
+          mailtoUrl,
+          zaloMessage: messageText,
+          messengerMessage: messageText,
+        },
+        200,
+        cors,
+      );
     }
 
     if (request.method === "POST" && pathname === "/api/ai-lesson-plan") {

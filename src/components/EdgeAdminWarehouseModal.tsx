@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   Database,
@@ -9,6 +9,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Trash2,
   Unlock,
@@ -16,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 
-const ADMIN_SESSION_KEY = "tks_edge_admin_token";
+const LEGACY_ADMIN_SESSION_KEY = "tks_edge_admin_token";
 
 export interface EdgeWarehouseItem {
   id: number;
@@ -36,28 +37,19 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
   open,
   onClose,
 }) => {
-  const [adminToken, setAdminToken] = useState<string>(() => {
-    try {
-      return sessionStorage.getItem(ADMIN_SESSION_KEY) || "";
-    } catch {
-      return "";
-    }
-  });
-  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
-    try {
-      return Boolean(sessionStorage.getItem(ADMIN_SESSION_KEY));
-    } catch {
-      return false;
-    }
-  });
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(false);
   const [tokenInput, setTokenInput] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [items, setItems] = useState<EdgeWarehouseItem[]>([]);
-  const [cacheSource, setCacheSource] = useState<"KV_CACHE" | "D1_DATABASE" | "">("");
+  const [cacheSource, setCacheSource] = useState<"EDGE_CACHE" | "KV_CACHE" | "D1_DATABASE" | "">("");
   const [loadingItems, setLoadingItems] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [brokenImageIds, setBrokenImageIds] = useState<Record<number, boolean>>({});
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   // Create / Edit Form
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -67,17 +59,46 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
   const [submitting, setSubmitting] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
 
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (it) =>
+        it.title.toLowerCase().includes(q) ||
+        (it.description || "").toLowerCase().includes(q),
+    );
+  }, [items, searchQuery]);
+
+  const checkAdminSession = useCallback(async () => {
+    try {
+      sessionStorage.removeItem(LEGACY_ADMIN_SESSION_KEY);
+    } catch {
+      // ignore storage unavailability
+    }
+    try {
+      const res = await fetch("/api/auth/session", {
+        credentials: "same-origin",
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as { authenticated?: boolean };
+      setIsUnlocked(Boolean(json.authenticated));
+    } catch {
+      setIsUnlocked(false);
+    }
+  }, []);
+
   const loadItems = useCallback(async () => {
     setLoadingItems(true);
     try {
-      const res = await fetch("/api/items");
+      const res = await fetch("/api/items", { credentials: "same-origin" });
       if (!res.ok) throw new Error("Không tải được danh sách tài nguyên D1.");
       const json = (await res.json()) as {
-        source?: "KV_CACHE" | "D1_DATABASE";
+        source?: "EDGE_CACHE" | "KV_CACHE" | "D1_DATABASE";
         data?: EdgeWarehouseItem[];
       };
       setCacheSource(json.source || "D1_DATABASE");
       setItems(Array.isArray(json.data) ? json.data : []);
+      setBrokenImageIds({});
     } catch {
       setItems([]);
       setCacheSource("");
@@ -88,9 +109,21 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
 
   useEffect(() => {
     if (open) {
+      void checkAdminSession();
       void loadItems();
     }
-  }, [open, loadItems]);
+  }, [open, checkAdminSession, loadItems]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -106,6 +139,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
     try {
       const res = await fetch("/api/auth/verify", {
         method: "POST",
+        credentials: "same-origin",
         headers: {
           Authorization: `Bearer ${clean}`,
         },
@@ -115,11 +149,11 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
         setAuthError(json.error || "Sai Admin Token.");
         return;
       }
-      sessionStorage.setItem(ADMIN_SESSION_KEY, clean);
-      setAdminToken(clean);
       setIsUnlocked(true);
       setTokenInput("");
-      setActionMsg("Đã xác thực Quản trị (Admin). Đã mở khóa Thêm / Sửa / Xóa & Upload ảnh R2.");
+      setActionMsg(
+        "Đã xác thực Quản trị (HttpOnly Session). Đã mở khóa Thêm / Sửa / Xóa & Upload ảnh R2.",
+      );
     } catch {
       setAuthError("Không thể kết nối máy chủ xác thực.");
     } finally {
@@ -127,17 +161,22 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
     }
   };
 
-  const handleAdminLogout = () => {
-    sessionStorage.removeItem(ADMIN_SESSION_KEY);
-    setAdminToken("");
+  const handleAdminLogout = async () => {
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+    } catch {
+      // ignore network errors on logout
+    }
     setIsUnlocked(false);
     setEditingId(null);
     setActionMsg("Đã khóa quyền Quản trị (Admin).");
   };
 
-  const handleUploadImageR2 = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !adminToken) return;
+  const uploadFileToR2 = async (file: File) => {
+    if (!file || !isUnlocked) return;
     setUploadingImage(true);
     setActionMsg(null);
     try {
@@ -145,13 +184,14 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       formData.append("file", file);
       const res = await fetch("/api/upload", {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${adminToken}`,
-        },
+        credentials: "same-origin",
         body: formData,
       });
       const json = (await res.json()) as { success?: boolean; url?: string; error?: string };
       if (!res.ok || !json.url) {
+        if (res.status === 401) {
+          setIsUnlocked(false);
+        }
         throw new Error(json.error || "Upload ảnh lên R2 thất bại.");
       }
       setImageUrl(json.url);
@@ -160,13 +200,20 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       setActionMsg(err instanceof Error ? err.message : "Lỗi upload R2.");
     } finally {
       setUploadingImage(false);
-      e.target.value = "";
     }
+  };
+
+  const handleUploadImageR2 = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      await uploadFileToR2(file);
+    }
+    e.target.value = "";
   };
 
   const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !adminToken) return;
+    if (!title.trim() || !isUnlocked) return;
     setSubmitting(true);
     setActionMsg(null);
     try {
@@ -174,9 +221,9 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       const endpoint = isEdit ? `/api/items?id=${editingId}` : "/api/items";
       const res = await fetch(endpoint, {
         method: isEdit ? "PUT" : "POST",
+        credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${adminToken}`,
         },
         body: JSON.stringify({
           title: title.trim(),
@@ -187,7 +234,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       const json = (await res.json()) as { success?: boolean; error?: string };
       if (!res.ok || !json.success) {
         if (res.status === 401) {
-          handleAdminLogout();
+          setIsUnlocked(false);
         }
         throw new Error(json.error || "Không thể lưu dữ liệu lên D1.");
       }
@@ -197,8 +244,8 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       setEditingId(null);
       setActionMsg(
         isEdit
-          ? "Đã cập nhật bản ghi D1 và làm mới KV Cache."
-          : "Đã thêm bản ghi mới vào D1 và làm mới KV Cache.",
+          ? "Đã cập nhật bản ghi D1 và làm mới Edge + KV Cache."
+          : "Đã thêm bản ghi mới vào D1 và làm mới Edge + KV Cache.",
       );
       await loadItems();
     } catch (err) {
@@ -209,20 +256,22 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
   };
 
   const handleDeleteItem = async (id: number) => {
-    if (!adminToken) return;
+    if (!isUnlocked) return;
     setActionMsg(null);
     try {
       const res = await fetch(`/api/items?id=${id}`, {
         method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${adminToken}`,
-        },
+        credentials: "same-origin",
       });
       const json = (await res.json()) as { success?: boolean; error?: string };
       if (!res.ok || !json.success) {
+        if (res.status === 401) {
+          setIsUnlocked(false);
+        }
         throw new Error(json.error || "Không thể xóa bản ghi.");
       }
-      setActionMsg(`Đã xóa bản ghi #${id} và xóa cache KV.`);
+      setConfirmDeleteId(null);
+      setActionMsg(`Đã xóa bản ghi #${id} và xóa cache Edge + KV.`);
       await loadItems();
     } catch (err) {
       setActionMsg(err instanceof Error ? err.message : "Lỗi xóa bản ghi.");
@@ -235,6 +284,9 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       role="dialog"
       aria-modal="true"
       aria-label="Quản trị (Admin) - Kho D1 & R2"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
         {/* Header */}
@@ -363,16 +415,35 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
                 </div>
                 <div>
                   <label className="mb-1 block font-bold text-slate-700 dark:text-slate-300">
-                    Ảnh minh họa R2 (URL hoặc Upload)
+                    Ảnh minh họa R2 (Kéo thả hoặc Upload)
                   </label>
-                  <div className="flex gap-1.5">
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDraggingFile(true);
+                    }}
+                    onDragLeave={() => setIsDraggingFile(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDraggingFile(false);
+                      const dropped = e.dataTransfer.files?.[0];
+                      if (dropped) {
+                        void uploadFileToR2(dropped);
+                      }
+                    }}
+                    className={`flex gap-1.5 rounded-xl p-0.5 transition ${
+                      isDraggingFile
+                        ? "ring-2 ring-blue-500 bg-blue-50/70 dark:bg-blue-950/40"
+                        : ""
+                    }`}
+                  >
                     <input
                       value={imageUrl}
                       onChange={(e) => setImageUrl(e.target.value)}
                       placeholder="/api/files/uploads/..."
                       className="flex-1 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-[11px] text-slate-900 dark:text-slate-100"
                     />
-                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/60 px-3 py-2 font-extrabold text-blue-800 dark:text-blue-200 hover:bg-blue-100">
+                    <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/60 px-3 py-2 font-extrabold text-blue-800 dark:text-blue-200 hover:bg-blue-100 whitespace-nowrap">
                       <Upload className="h-3.5 w-3.5" />
                       <span>{uploadingImage ? "Đang tải..." : "Upload R2"}</span>
                       <input
@@ -420,96 +491,155 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
           )}
 
           {actionMsg && (
-            <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3.5 py-2.5 font-bold text-blue-900 dark:text-blue-200">
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3.5 py-2.5 font-bold text-blue-900 dark:text-blue-200"
+            >
               {actionMsg}
             </div>
           )}
 
           {/* D1 Items List */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 font-extrabold text-slate-800 dark:text-slate-200">
-                <Database className="h-4 w-4 text-indigo-600" />
-                <span>Danh sách Kho tài nguyên Edge ({items.length})</span>
-                {cacheSource && (
-                  <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600 dark:text-slate-300">
-                    {cacheSource}
-                  </span>
-                )}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 font-extrabold text-slate-800 dark:text-slate-200">
+                  <Database className="h-4 w-4 text-indigo-600" />
+                  <span>Kho tài nguyên Edge</span>
+                </div>
+                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span className="font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                  {filteredItems.length}/{items.length} bản ghi
+                  {cacheSource ? ` · ${cacheSource}` : ""}
+                </span>
               </div>
-              <button
-                type="button"
-                onClick={loadItems}
-                disabled={loadingItems}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loadingItems ? "animate-spin" : ""}`} />
-                <span>Làm mới</span>
-              </button>
+
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Lọc tài nguyên..."
+                    className="w-40 sm:w-48 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-8 pr-2.5 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={loadItems}
+                  disabled={loadingItems}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingItems ? "animate-spin" : ""}`} />
+                  <span>Làm mới</span>
+                </button>
+              </div>
             </div>
 
-            {items.length === 0 ? (
+            {loadingItems && items.length === 0 ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {[1, 2].map((n) => (
+                  <div
+                    key={n}
+                    className="h-44 animate-pulse rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800"
+                  />
+                ))}
+              </div>
+            ) : filteredItems.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-slate-500">
-                Chưa có bản ghi nào trong bảng `items` của D1.
+                {items.length === 0
+                  ? "Chưa có bản ghi nào trong bảng `items` của D1."
+                  : "Không tìm thấy bản ghi nào khớp từ khóa lọc."}
               </div>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
-                {items.map((it) => (
-                  <div
-                    key={it.id}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 p-3.5 space-y-2"
-                  >
-                    <div className="space-y-2">
-                      {it.image_url ? (
-                        <img
-                          src={it.image_url}
-                          alt={it.title}
-                          className="h-32 w-full rounded-xl object-cover border border-slate-100 dark:border-slate-700"
-                        />
-                      ) : (
-                        <div className="flex h-20 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400">
-                          <ImagePlus className="h-5 w-5" />
+                {filteredItems.map((it) => {
+                  const showFallback = !it.image_url || Boolean(brokenImageIds[it.id]);
+                  const isConfirmingDelete = confirmDeleteId === it.id;
+                  return (
+                    <div
+                      key={it.id}
+                      className="flex flex-col justify-between rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 p-3.5 space-y-2"
+                    >
+                      <div className="space-y-2">
+                        {!showFallback ? (
+                          <img
+                            src={it.image_url}
+                            alt={it.title}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setBrokenImageIds((prev) => ({ ...prev, [it.id]: true }))
+                            }
+                            className="h-32 w-full rounded-xl object-cover border border-slate-100 dark:border-slate-700"
+                          />
+                        ) : (
+                          <div className="flex h-20 items-center justify-center rounded-xl bg-gradient-to-br from-slate-100 to-slate-200/70 dark:from-slate-800 dark:to-slate-900 text-slate-400">
+                            <ImagePlus className="h-5 w-5" />
+                          </div>
+                        )}
+                        <div>
+                          <div className="font-extrabold text-slate-900 dark:text-slate-100">
+                            {it.title}
+                          </div>
+                          {it.description && (
+                            <p className="mt-1 text-slate-600 dark:text-slate-300 leading-relaxed">
+                              {it.description}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {isUnlocked && (
+                        <div className="flex items-center justify-end gap-1.5 border-t border-slate-100 dark:border-slate-700 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingId(it.id);
+                              setTitle(it.title);
+                              setDescription(it.description || "");
+                              setImageUrl(it.image_url || "");
+                              setConfirmDeleteId(null);
+                            }}
+                            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-600 px-2.5 py-1 font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                          >
+                            <Edit3 className="h-3 w-3" />
+                            <span>Sửa</span>
+                          </button>
+                          {isConfirmingDelete ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteItem(it.id)}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 font-extrabold text-white hover:bg-red-700 cursor-pointer"
+                              >
+                                <span>Xác nhận xóa</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="inline-flex min-h-[32px] items-center rounded-lg border border-slate-200 dark:border-slate-600 px-2 py-1 font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                              >
+                                <span>Hủy</span>
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(it.id)}
+                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-2.5 py-1 font-bold text-red-700 dark:text-red-300 hover:bg-red-100 cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>Xóa</span>
+                            </button>
+                          )}
                         </div>
                       )}
-                      <div>
-                        <div className="font-extrabold text-slate-900 dark:text-slate-100">
-                          {it.title}
-                        </div>
-                        {it.description && (
-                          <p className="mt-1 text-slate-600 dark:text-slate-300 leading-relaxed">
-                            {it.description}
-                          </p>
-                        )}
-                      </div>
                     </div>
-
-                    {isUnlocked && (
-                      <div className="flex items-center justify-end gap-1.5 border-t border-slate-100 dark:border-slate-700 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingId(it.id);
-                            setTitle(it.title);
-                            setDescription(it.description || "");
-                            setImageUrl(it.image_url || "");
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-600 px-2.5 py-1 font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
-                        >
-                          <Edit3 className="h-3 w-3" />
-                          <span>Sửa</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteItem(it.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-2.5 py-1 font-bold text-red-700 dark:text-red-300 hover:bg-red-100 cursor-pointer"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          <span>Xóa</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

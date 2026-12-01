@@ -84,6 +84,7 @@ export interface VinaTestArenaProps {
       message: string;
       history: Array<{ role: "user" | "assistant"; text: string }>;
     },
+    onChunk?: (partialText: string) => void,
   ) => Promise<string>;
   /** Bộ đề tự luyện từ Thư viện riêng (Trụ cột 5) */
   externalCustomExam?: {
@@ -683,16 +684,42 @@ export default function VinaTestArenaModule({
 
     if (onAskAiTutor) {
       setAiLoadingIds((prev) => ({ ...prev, [q.id]: true }));
+      let hasStreamedBubble = false;
       try {
         const reply = await onAskAiTutor(
           ragPrompt,
           q,
           followUpMsg ? { message: followUpMsg, history: prevHistory } : undefined,
+          (partialText) => {
+            setAiChats((prev) => {
+              const list = [...(prev[q.id] || [])];
+              if (
+                hasStreamedBubble &&
+                list.length > 0 &&
+                list[list.length - 1].role === "assistant"
+              ) {
+                list[list.length - 1] = { role: "assistant", text: partialText };
+              } else {
+                hasStreamedBubble = true;
+                list.push({ role: "assistant", text: partialText });
+              }
+              return { ...prev, [q.id]: list };
+            });
+          },
         );
-        setAiChats((prev) => ({
-          ...prev,
-          [q.id]: [...(prev[q.id] || []), { role: "assistant", text: reply }],
-        }));
+        setAiChats((prev) => {
+          const list = [...(prev[q.id] || [])];
+          if (
+            hasStreamedBubble &&
+            list.length > 0 &&
+            list[list.length - 1].role === "assistant"
+          ) {
+            list[list.length - 1] = { role: "assistant", text: reply };
+          } else {
+            list.push({ role: "assistant", text: reply });
+          }
+          return { ...prev, [q.id]: list };
+        });
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Không thể kết nối Gia sư AI.";
         setAiChats((prev) => ({
@@ -2007,10 +2034,12 @@ export default function VinaTestArenaModule({
                     </div>
                   )}
 
-                  {/* FORMAT 3: PHẦN III - Trả lời ngắn điền đáp số + ANSWER PREVIEW */}
+                  {/* FORMAT 3: PHẦN III - Trả lời ngắn điền đáp số */}
                   {fmt === "short_answer" && (
-                    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
-                      <label className="font-bold text-slate-700">Điền đáp số của bạn:</label>
+                    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-3 text-xs">
+                      <label className="font-bold text-slate-700 dark:text-slate-200">
+                        Điền đáp số của bạn:
+                      </label>
                       <input
                         disabled={isSubmitted}
                         value={shortAnswers[q.id] || ""}
@@ -2018,13 +2047,13 @@ export default function VinaTestArenaModule({
                           setShortAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
                         }
                         placeholder="VD: 10 hoặc -2.5"
-                        className="w-36 rounded-lg border border-blue-400 bg-white px-3 py-1.5 font-mono text-sm font-extrabold text-blue-900 focus:outline-none"
+                        className="w-36 rounded-lg border border-blue-400 dark:border-blue-600 bg-white dark:bg-slate-900 px-3 py-1.5 font-mono text-sm font-extrabold text-blue-900 dark:text-blue-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                       />
-                      <span className="rounded-lg bg-white border border-slate-200 px-2.5 py-1 font-mono text-[11px] text-slate-600">
-                        ANSWER PREVIEW: <strong>{shortAnswers[q.id] || "—"}</strong>
+                      <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                        Xem trước: <strong>{shortAnswers[q.id] || "—"}</strong>
                       </span>
                       {showExplanationNow && (
-                        <span className="rounded-lg bg-emerald-100 px-3 py-1 font-mono font-extrabold text-emerald-900">
+                        <span className="rounded-lg bg-emerald-100 dark:bg-emerald-950/60 px-3 py-1 font-mono font-extrabold text-emerald-900 dark:text-emerald-200">
                           Đáp số chuẩn: {q.shortAnswerValue}
                         </span>
                       )}
@@ -2037,7 +2066,7 @@ export default function VinaTestArenaModule({
                       <button
                         type="button"
                         onClick={() => onSaveQuestionToVault(q)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-100 cursor-pointer"
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3 py-1.5 text-xs font-bold text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/50 focus-visible:outline-2 focus-visible:outline-blue-600 cursor-pointer"
                       >
                         <BookmarkPlus className="h-3.5 w-3.5" />
                         <span>Lưu vào Thư viện</span>
@@ -2047,7 +2076,7 @@ export default function VinaTestArenaModule({
                       <button
                         type="button"
                         onClick={() => onRequestPeerHelp(q)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 focus-visible:outline-2 focus-visible:outline-emerald-600 cursor-pointer"
                       >
                         <HandHelping className="h-3.5 w-3.5" />
                         <span>Nhờ Bạn giỏi / Thầy</span>
@@ -2057,7 +2086,7 @@ export default function VinaTestArenaModule({
                       type="button"
                       disabled={isAiLoading}
                       onClick={() => handleAskAi(q)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-indigo-600 cursor-pointer"
                     >
                       <Bot className="h-3.5 w-3.5" />
                       <span>
@@ -2072,7 +2101,7 @@ export default function VinaTestArenaModule({
                         onClick={() =>
                           setCheckedQuestionIds((prev) => ({ ...prev, [q.id]: !prev[q.id] }))
                         }
-                        className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                        className="min-h-[40px] rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-emerald-600 cursor-pointer"
                       >
                         {checkedQuestionIds[q.id]
                           ? "Ẩn lời giải câu này"
@@ -2083,13 +2112,13 @@ export default function VinaTestArenaModule({
 
                   {/* 4-Step Visual Explanation (Toán Khai Sáng) */}
                   {showExplanationNow && (
-                    <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-xs space-y-2.5">
-                      <div className="border-b border-emerald-200 pb-2 font-extrabold text-emerald-950">
+                    <div className="mt-2 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/25 p-4 text-xs space-y-2.5">
+                      <div className="border-b border-emerald-200 dark:border-emerald-800 pb-2 font-extrabold text-emerald-950 dark:text-emerald-200">
                         Lời giải tư duy 4 bước Toán Khai Sáng
                       </div>
 
                       {q.structuredExplanation ? (
-                        <div className="space-y-2 text-slate-800 leading-relaxed">
+                        <div className="space-y-2 text-slate-800 dark:text-slate-200 leading-relaxed">
                           <div>
                             <strong>1. Thông tin đề bài cho:</strong>{" "}
                             <MathRenderer text={q.structuredExplanation.givenInfo} />
@@ -2105,14 +2134,14 @@ export default function VinaTestArenaModule({
                             </div>
                           </div>
                           {q.structuredExplanation.commonTrap && (
-                            <div className="rounded-lg border border-amber-200 bg-amber-100/70 p-2.5 text-amber-950">
+                            <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-100/70 dark:bg-amber-950/40 p-2.5 text-amber-950 dark:text-amber-200">
                               <strong>4. Bẫy phòng thi cần tránh:</strong>{" "}
                               <MathRenderer text={q.structuredExplanation.commonTrap} />
                             </div>
                           )}
                         </div>
                       ) : (
-                        <div className="text-slate-700 leading-relaxed">
+                        <div className="text-slate-700 dark:text-slate-200 leading-relaxed">
                           <MathRenderer
                             text={q.explanation}
                             fallbackText={`Đáp án chuẩn: ${
@@ -2128,10 +2157,20 @@ export default function VinaTestArenaModule({
 
                   {/* Socratic RAG AI Tutor Interactive Thread */}
                   {(chatHistory.length > 0 || isAiLoading) && (
-                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3.5 text-xs space-y-2.5">
-                      <div className="flex items-center gap-1.5 font-extrabold text-indigo-950">
-                        <Bot className="h-4 w-4 text-indigo-600" />
-                        <span>Gia sư AI Socratic (Gợi mở tư duy 3 nấc)</span>
+                    <div
+                      aria-live="polite"
+                      className="rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/60 dark:bg-indigo-950/25 p-3.5 text-xs space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 font-extrabold text-indigo-950 dark:text-indigo-200">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Bot className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                          <span>Gia sư AI Socratic (Gợi mở tư duy 3 nấc)</span>
+                        </span>
+                        {isAiLoading && (
+                          <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                            Đang truyền trực tiếp...
+                          </span>
+                        )}
                       </div>
                       <div className="space-y-2">
                         {chatHistory.map((msg, mIdx) => (
@@ -2139,8 +2178,8 @@ export default function VinaTestArenaModule({
                             key={mIdx}
                             className={`rounded-lg p-2.5 leading-relaxed ${
                               msg.role === "user"
-                                ? "bg-white border border-indigo-200 text-slate-900 font-semibold"
-                                : "bg-indigo-100/70 text-indigo-950"
+                                ? "bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-slate-900 dark:text-slate-100 font-semibold"
+                                : "bg-indigo-100/70 dark:bg-slate-800/90 text-indigo-950 dark:text-slate-100"
                             }`}
                           >
                             <span className="font-bold mr-1">
@@ -2149,11 +2188,15 @@ export default function VinaTestArenaModule({
                             <MathRenderer text={msg.text} />
                           </div>
                         ))}
-                        {isAiLoading && (
-                          <div className="rounded-lg bg-indigo-100/70 p-2.5 text-indigo-800 font-semibold">
-                            Gia sư AI đang suy luận theo dữ liệu bài toán...
-                          </div>
-                        )}
+                        {isAiLoading &&
+                          !(
+                            chatHistory.length > 0 &&
+                            chatHistory[chatHistory.length - 1]?.role === "assistant"
+                          ) && (
+                            <div className="rounded-lg bg-indigo-100/70 dark:bg-slate-800/80 p-2.5 text-indigo-800 dark:text-indigo-200 font-semibold animate-pulse">
+                              Gia sư AI đang phân tích dữ kiện bài toán...
+                            </div>
+                          )}
                       </div>
                       <form
                         onSubmit={(e) => {
@@ -2170,12 +2213,12 @@ export default function VinaTestArenaModule({
                             setAiFollowUpInputs((prev) => ({ ...prev, [q.id]: e.target.value }))
                           }
                           placeholder="Hỏi tiếp Gia sư AI (VD: Em chưa hiểu bước 2, hoặc Cho em xem kết quả cuối)..."
-                          className="flex-1 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+                          className="flex-1 rounded-lg border border-indigo-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-indigo-500 focus:outline-none"
                         />
                         <button
                           type="submit"
                           disabled={isAiLoading}
-                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                          className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                         >
                           <Send className="h-3 w-3" />
                           <span>Hỏi tiếp</span>

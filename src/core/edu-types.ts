@@ -6,7 +6,7 @@
 
 export type OrgType = "national_hub" | "school" | "center" | "community";
 
-export type VisibilityScope = "tenant_only" | "federated_global";
+export type VisibilityScope = "private_draft" | "tenant_only" | "school_shared" | "federated_global";
 
 export type SchoolStage = "preschool" | "primary" | "middle" | "high";
 

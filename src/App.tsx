@@ -10,17 +10,15 @@ import {
   Compass,
   FileSpreadsheet,
   FileText,
-  Flame,
   GraduationCap,
   HeartHandshake,
+  Layers,
   LogIn,
   LogOut,
   Repeat,
   Search,
   ShieldCheck,
-  Snowflake,
   Sparkles,
-  Star,
   Trophy,
   User,
   Users,
@@ -39,8 +37,6 @@ import { TeacherStudentHandbookModal } from "./components/TeacherStudentHandbook
 import { SharedResourceViewerModal } from "./components/SharedResourceViewerModal";
 import { EdgeAdminWarehouseModal } from "./components/EdgeAdminWarehouseModal";
 import { ParentReportViewer } from "./modules/ecosystem/ParentReportViewer";
-import VinaTestArenaModule from "./modules/vinatest/VinaTestArenaModule";
-import { AzotaTeacherClassroomLMS } from "./modules/azota-lms/AzotaTeacherClassroomLMS";
 import { reconcileLibraryWithSeed } from "./modules/vinatest/vinatest-importer";
 import seedDataRaw from "./modules/vinatest/vinatest-seed-data.json";
 import type {
@@ -119,6 +115,12 @@ const VnEduParentConnectPortal = lazy(() =>
 const LiveWorkspaceClassroomHub = lazy(() =>
   import("./components/LiveWorkspaceClassroomHub").then((m) => ({
     default: m.LiveWorkspaceClassroomHub,
+  })),
+);
+const VinaTestArenaModule = lazy(() => import("./modules/vinatest/VinaTestArenaModule"));
+const AzotaTeacherClassroomLMS = lazy(() =>
+  import("./modules/azota-lms/AzotaTeacherClassroomLMS").then((m) => ({
+    default: m.AzotaTeacherClassroomLMS,
   })),
 );
 
@@ -207,9 +209,9 @@ export default function App() {
   });
   const [sharedResource, setSharedResource] = useState<SharedResourceRecord | null>(null);
   const [sharedLoading, setSharedLoading] = useState(false);
-  const [studioInitialMode, setStudioInitialMode] = useState<"exam_bank" | "lesson_5512">(
-    "exam_bank",
-  );
+  const [studioInitialMode, setStudioInitialMode] = useState<
+    "exam_bank" | "lesson_5512" | "standard_library"
+  >("exam_bank");
   const [remixedLessonPlan, setRemixedLessonPlan] = useState<LessonPlan5512 | null>(null);
   const [remixedExamSeed, setRemixedExamSeed] = useState<{
     title: string;
@@ -226,6 +228,7 @@ export default function App() {
   >("assignments");
   const [classroomSubTabNonce, setClassroomSubTabNonce] = useState<number>(0);
   const [teacherQuickQuery, setTeacherQuickQuery] = useState("");
+  const teacherQuickSearchRef = useRef<HTMLInputElement | null>(null);
 
   const [externalCustomExam, setExternalCustomExam] = useState<{
     title: string;
@@ -486,6 +489,7 @@ export default function App() {
         message: string;
         history: Array<{ role: "user" | "assistant"; text: string }>;
       },
+      onChunk?: (partialText: string) => void,
     ): Promise<string> => {
       const res = await geminiEdgeAiGateway.askSocraticHint({
         prompt,
@@ -500,11 +504,30 @@ export default function App() {
         },
         followUpMessage: followUp?.message,
         conversationHistory: followUp?.history,
+        onChunk,
       });
       return res.reply;
     },
     [],
   );
+
+  // Global keyboard shortcuts: Escape closes account modal, Ctrl/Cmd+K focuses teacher quick command search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && showAccountModal) {
+        setShowAccountModal(false);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        if (teacherQuickSearchRef.current) {
+          e.preventDefault();
+          teacherQuickSearchRef.current.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showAccountModal]);
 
   const showToast = (msg: string) => {
     setToastNotice(msg);
@@ -911,12 +934,12 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
       {/* Strict 1-Row 3-Zone Top Navigation Bar */}
       <header className="print:hidden sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 md:px-4">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 md:px-5">
           {/* Zone 1: Brand Identity */}
           <button
             type="button"
             onClick={() => setActiveTab("overview")}
-            className="flex shrink-0 items-center gap-2 text-left cursor-pointer"
+            className="flex shrink-0 items-center gap-2 text-left cursor-pointer rounded-xl focus-visible:outline-2 focus-visible:outline-blue-600"
           >
             <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-blue-700 text-white">
               <GraduationCap className="h-4.5 w-4.5" />
@@ -931,7 +954,7 @@ export default function App() {
             </div>
           </button>
 
-          {/* Zone 2: Desktop Single-Row Navigation (4-5 items, whitespace-nowrap) */}
+          {/* Zone 2: Desktop Single-Row Navigation */}
           <nav
             aria-label="Điều hướng chính"
             className="hidden md:flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 overflow-x-auto"
@@ -944,7 +967,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition whitespace-nowrap cursor-pointer ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
                     isActive
                       ? "bg-blue-700 text-white shadow-xs"
                       : "text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700"
@@ -957,13 +980,13 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Handbook + Theme Switcher + PWA Install + Stats + Account */}
+          {/* Zone 3: Compact Utility Cluster (Handbook, Admin, Theme, PWA, Account) */}
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => setShowHandbookModal(true)}
               title="Cẩm nang hướng dẫn Giáo viên & Học sinh"
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-blue-400 whitespace-nowrap cursor-pointer"
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-blue-400 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
             >
               <BookOpen className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
               <span className="hidden lg:inline">Cẩm nang</span>
@@ -972,41 +995,19 @@ export default function App() {
               type="button"
               onClick={() => setShowEdgeAdminModal(true)}
               title="Quản trị (Admin) — Đăng nhập ADMIN_TOKEN mở khóa Kho D1 & R2"
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-emerald-500 whitespace-nowrap cursor-pointer"
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-emerald-500 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
             >
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span className="hidden lg:inline">Quản trị (Admin)</span>
+              <span className="hidden lg:inline">Quản trị</span>
             </button>
             <ThemeSwitcher theme={theme} onChange={handleThemeChange} />
             <PWAInstallButton />
-
-            <div className="hidden xl:flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1 text-xs font-bold whitespace-nowrap">
-              <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-mono tabular-nums">
-                <Star className="h-3.5 w-3.5 fill-amber-500" />
-                {summaryStars}
-              </span>
-              <span className="text-slate-300 dark:text-slate-600">·</span>
-              <span
-                className={`inline-flex items-center gap-1 font-mono tabular-nums ${
-                  summaryStreakStatus === "FREEZE"
-                    ? "text-sky-600 dark:text-sky-400"
-                    : "text-orange-600 dark:text-orange-400"
-                }`}
-              >
-                {summaryStreakStatus === "FREEZE" ? (
-                  <Snowflake className="h-3.5 w-3.5" />
-                ) : (
-                  <Flame className="h-3.5 w-3.5" />
-                )}
-                {summaryStreak}d
-              </span>
-            </div>
 
             {firebaseUser ? (
               <button
                 type="button"
                 onClick={() => setShowAccountModal(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1.5 text-xs font-bold text-emerald-950 dark:text-emerald-100 hover:border-emerald-500 whitespace-nowrap cursor-pointer"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-1.5 text-xs font-bold text-emerald-950 dark:text-emerald-100 hover:border-emerald-500 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
               >
                 <User className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
                 <span className="hidden sm:inline max-w-24 truncate">{displayName}</span>
@@ -1023,7 +1024,7 @@ export default function App() {
                 type="button"
                 disabled={!authReady}
                 onClick={() => setShowAccountModal(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-blue-700 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-slate-800 dark:hover:bg-blue-600 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-blue-700 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-slate-800 dark:hover:bg-blue-600 disabled:opacity-50 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
               >
                 <LogIn className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Đăng nhập</span>
@@ -1037,13 +1038,17 @@ export default function App() {
       <OfflineIndicator />
 
       {toastNotice && (
-        <div className="print:hidden mx-auto max-w-6xl px-4 pt-3">
-          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 px-4 py-2.5 text-xs font-bold text-emerald-900 dark:text-emerald-100 flex items-center justify-between">
+        <div
+          role="status"
+          aria-live="polite"
+          className="print:hidden fixed bottom-20 md:bottom-5 right-4 z-50 max-w-sm"
+        >
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 px-4 py-3 text-xs font-bold text-emerald-900 dark:text-emerald-100 shadow-lg">
             <span>{toastNotice}</span>
             <button
               type="button"
               onClick={() => setToastNotice(null)}
-              className="underline cursor-pointer"
+              className="shrink-0 text-emerald-700 dark:text-emerald-300 underline cursor-pointer"
             >
               Đóng
             </button>
@@ -1185,7 +1190,7 @@ export default function App() {
                       <div className="text-xs font-extrabold uppercase tracking-wide text-blue-700 dark:text-blue-400">
                         Hôm nay em làm gì? · Mục tiêu {summaryGoalScore}/10
                       </div>
-                      <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 leading-tight">
+                      <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 leading-tight text-balance">
                         Chào {displayName}, chỉ 10 phút mỗi ngày để giữ nhịp học
                       </h1>
                       <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -1319,7 +1324,7 @@ export default function App() {
                     <div className="text-xs font-extrabold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
                       Trực chiến Hỗ trợ Đồng đẳng · Chế độ Tình nguyện viên
                     </div>
-                    <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 leading-tight">
+                    <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 leading-tight text-balance">
                       Chào {displayName}, đang có {openHelpTickets.length} câu hỏi cần bạn gỡ rối
                     </h1>
                     <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -1457,6 +1462,16 @@ export default function App() {
                   },
                 },
                 {
+                  id: "cmd_std_lib",
+                  label: "Kho Chuẩn v2 & Nạp Đề Cũ Đa Định Dạng",
+                  keywords: "kho chuan v2 nap de cu import json csv word d1 chuan hoa",
+                  icon: Layers,
+                  action: () => {
+                    setStudioInitialMode("standard_library");
+                    setActiveTab("studio");
+                  },
+                },
+                {
                   id: "cmd_live",
                   label: "Mở lớp Google Meet / Zoom Live",
                   keywords: "meet zoom live truc tuyen lich day",
@@ -1484,12 +1499,11 @@ export default function App() {
                       <div className="text-xs font-extrabold uppercase tracking-wide text-indigo-700 dark:text-indigo-400">
                         Nhịp Dạy Hôm Nay · Bảng Điều Khiển Zero-Paperwork
                       </div>
-                      <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 leading-tight">
+                      <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-slate-100 leading-tight text-balance">
                         Chào thầy/cô {displayName}
                       </h1>
                       <p className="text-sm text-slate-600 dark:text-slate-300">
-                        Tự động hóa trọn quy trình: Giáo án 5512 → Đề 12–4–6 / CBT → Chấm liên hoàn
-                        → Sổ điểm &amp; Báo cáo BGH 1 chạm.
+                        Tự động hóa trọn quy trình: Kho Chuẩn v2 → Giáo án 5512 → Đề 12–4–6 / CBT → Chấm liên hoàn.
                       </p>
                     </div>
 
@@ -1498,9 +1512,10 @@ export default function App() {
                       <div className="relative">
                         <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                         <input
+                          ref={teacherQuickSearchRef}
                           value={teacherQuickQuery}
                           onChange={(e) => setTeacherQuickQuery(e.target.value)}
-                          placeholder="Tìm nhanh: 5512, CBT, BGH, chấm bài..."
+                          placeholder="Tìm nhanh (Ctrl+K): 5512, nạp đề cũ, CBT..."
                           className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-9 pr-3 py-2 text-xs font-semibold focus:border-blue-600 focus:outline-none"
                         />
                       </div>
@@ -1659,13 +1674,13 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => {
-                            setClassroomInitialSubTab("gradebook_reports");
-                            setClassroomSubTabNonce((n) => n + 1);
-                            setActiveTab("classrooms");
+                            setStudioInitialMode("standard_library");
+                            setActiveTab("studio");
                           }}
-                          className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-3 py-2 text-[11px] font-bold text-emerald-900 dark:text-emerald-200 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 px-3 py-2 text-[11px] font-bold text-emerald-900 dark:text-emerald-200 cursor-pointer"
                         >
-                          <span>Báo Cáo BGH</span>
+                          <Layers className="h-3.5 w-3.5" />
+                          <span>Kho Chuẩn v2 &amp; Nạp Đề Cũ</span>
                         </button>
                       </div>
                     </div>
@@ -1735,53 +1750,56 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === "azota_lms" && (
-          <div className="pt-3">
-            <AzotaTeacherClassroomLMS
-              currentUser={{
-                uid: activeUid,
-                displayName,
-                email: firebaseUser?.email,
-                role: activePersona === "teacher" ? "teacher" : "student",
-              }}
-              onSyncExamToGlobalArena={(exam) => {
-                showToast(`Đã đồng bộ đề "${exam.title}" sang Thư Viện Toán Khai Sáng!`);
-              }}
-            />
-          </div>
-        )}
-
-        {activeTab === "arena" && (
-          <div className="pt-3">
-            <VinaTestArenaModule
-              currentUser={{
-                uid: activeUid,
-                displayName,
-                email: firebaseUser?.email,
-              }}
-              currentUserName={displayName}
-              initialDatabase={mergedInitialDb}
-              onDatabaseChange={handleDatabaseChange}
-              onAskAiTutor={handleAskAiTutor}
-              externalCustomExam={externalCustomExam}
-              onSaveQuestionToVault={handleQuickSaveToVault}
-              onRequestPeerHelp={handleQuickRequestPeerHelp}
-              onOpenTeacherStudio={() => setActiveTab("studio")}
-              onOpenClassrooms={() => setActiveTab("classrooms")}
-              onExamStateChange={setInArenaExam}
-            />
-          </div>
-        )}
-
         <Suspense
           fallback={
-            <div className="mx-auto max-w-6xl p-6">
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center text-xs font-bold text-slate-500">
-                Đang tải không gian làm việc...
+            <div className="mx-auto max-w-6xl p-4 pt-6 space-y-4">
+              <div className="h-24 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse" />
+              <div className="grid gap-4 md:grid-cols-3">
+                <div className="h-36 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse" />
+                <div className="h-36 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse" />
+                <div className="h-36 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse" />
               </div>
             </div>
           }
         >
+          {activeTab === "azota_lms" && (
+            <div className="pt-3">
+              <AzotaTeacherClassroomLMS
+                currentUser={{
+                  uid: activeUid,
+                  displayName,
+                  email: firebaseUser?.email,
+                  role: activePersona === "teacher" ? "teacher" : "student",
+                }}
+                onSyncExamToGlobalArena={(exam) => {
+                  showToast(`Đã đồng bộ đề "${exam.title}" sang Thư Viện Toán Khai Sáng!`);
+                }}
+              />
+            </div>
+          )}
+
+          {activeTab === "arena" && (
+            <div className="pt-3">
+              <VinaTestArenaModule
+                currentUser={{
+                  uid: activeUid,
+                  displayName,
+                  email: firebaseUser?.email,
+                }}
+                currentUserName={displayName}
+                initialDatabase={mergedInitialDb}
+                onDatabaseChange={handleDatabaseChange}
+                onAskAiTutor={handleAskAiTutor}
+                externalCustomExam={externalCustomExam}
+                onSaveQuestionToVault={handleQuickSaveToVault}
+                onRequestPeerHelp={handleQuickRequestPeerHelp}
+                onOpenTeacherStudio={() => setActiveTab("studio")}
+                onOpenClassrooms={() => setActiveTab("classrooms")}
+                onExamStateChange={setInArenaExam}
+              />
+            </div>
+          )}
+
           {activeTab === "studio" && (
             <TeacherStudioPanel
               uid={firebaseUser?.uid || null}
@@ -1792,6 +1810,10 @@ export default function App() {
               onRequireSignIn={handleGoogleSignIn}
               onNavigateToClassrooms={() => setActiveTab("classrooms")}
               onOpenHandbook={() => setShowHandbookModal(true)}
+              onPracticeQuestions={(title, questions) => {
+                setExternalCustomExam({ title, questions, nonce: Date.now() });
+                setActiveTab("arena");
+              }}
               initialStudioMode={studioInitialMode}
               remixedLessonPlan={remixedLessonPlan}
               remixedExamSeed={remixedExamSeed}

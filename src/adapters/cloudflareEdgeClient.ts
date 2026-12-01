@@ -17,6 +17,15 @@ import {
   enqueueOfflineOutboxItem,
   flushOfflineOutbox,
 } from "../infrastructure/storage/indexedDbStore";
+import type {
+  CanonicalExamRecord,
+  CanonicalQuestionRecord,
+  LegacyImportDefaults,
+  LegacyImportFormat,
+  LegacyImportPreviewResult,
+  LibraryQueryFilters,
+  LibraryStatsSummary,
+} from "../core/library-schema";
 
 const WORKER_BASE = (
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env
@@ -28,7 +37,7 @@ function apiUrl(path: string): string {
   return path;
 }
 
-async function authHeaders(includeContentType = true): Promise<Record<string, string>> {
+export async function getEdgeAuthHeaders(includeContentType = true): Promise<Record<string, string>> {
   const headers: Record<string, string> = {};
   if (includeContentType) {
     headers["Content-Type"] = "application/json";
@@ -44,6 +53,8 @@ async function authHeaders(includeContentType = true): Promise<Record<string, st
   }
   return headers;
 }
+
+const authHeaders = getEdgeAuthHeaders;
 
 export async function fetchEdgeSnapshot(): Promise<CloudflareEdgeSnapshot> {
   try {
@@ -491,4 +502,170 @@ export async function uploadFileToR2Edge(
     sizeBytes: data.sizeBytes ?? file.size,
   };
 }
+
+// =============================================================================
+// STANDARDIZED CANONICAL LIBRARY CLIENT (/api/cf/library/*)
+// =============================================================================
+
+export async function fetchLibraryStatsEdge(): Promise<LibraryStatsSummary | null> {
+  try {
+    const res = await fetch(apiUrl("/api/cf/library/stats"), {
+      credentials: "same-origin",
+      headers: await authHeaders(false),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { stats?: LibraryStatsSummary };
+    return data.stats || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function queryLibraryExamsEdge(
+  filters: LibraryQueryFilters & { mine?: boolean } = {},
+): Promise<{ total: number; exams: CanonicalExamRecord[] }> {
+  const q = new URLSearchParams();
+  if (filters.q) q.set("q", filters.q);
+  if (filters.grade !== undefined && filters.grade !== "all") q.set("grade", String(filters.grade));
+  if (filters.subjectId && filters.subjectId !== "all") q.set("subjectId", filters.subjectId);
+  if (filters.purposeCode && filters.purposeCode !== "all") q.set("purposeCode", filters.purposeCode);
+  if (filters.approvalStatus && filters.approvalStatus !== "all") q.set("approvalStatus", filters.approvalStatus);
+  if (filters.mine) q.set("mine", "1");
+  if (filters.page) q.set("page", String(filters.page));
+  if (filters.limit) q.set("limit", String(filters.limit));
+
+  const res = await fetch(apiUrl(`/api/cf/library/exams?${q.toString()}`), {
+    credentials: "same-origin",
+    headers: await authHeaders(false),
+  });
+  const data = (await res.json()) as { total?: number; exams?: CanonicalExamRecord[]; error?: string };
+  if (!res.ok) throw new Error(data.error || "Không thể tải danh sách đề thi chuẩn.");
+  return { total: data.total || 0, exams: data.exams || [] };
+}
+
+export async function fetchLibraryExamDetailEdge(
+  examId: string,
+): Promise<{ exam: CanonicalExamRecord; questions: CanonicalQuestionRecord[] }> {
+  const res = await fetch(apiUrl(`/api/cf/library/exams/${encodeURIComponent(examId)}`), {
+    credentials: "same-origin",
+    headers: await authHeaders(false),
+  });
+  const data = (await res.json()) as {
+    exam?: CanonicalExamRecord;
+    questions?: CanonicalQuestionRecord[];
+    error?: string;
+  };
+  if (!res.ok || !data.exam) throw new Error(data.error || "Không thể tải chi tiết đề thi.");
+  return { exam: data.exam, questions: data.questions || [] };
+}
+
+export async function queryLibraryQuestionsEdge(
+  filters: LibraryQueryFilters & { mine?: boolean } = {},
+): Promise<{ total: number; questions: CanonicalQuestionRecord[] }> {
+  const q = new URLSearchParams();
+  if (filters.q) q.set("q", filters.q);
+  if (filters.grade !== undefined && filters.grade !== "all") q.set("grade", String(filters.grade));
+  if (filters.subjectId && filters.subjectId !== "all") q.set("subjectId", filters.subjectId);
+  if (filters.format && filters.format !== "all") q.set("format", filters.format);
+  if (filters.difficulty && filters.difficulty !== "all") q.set("difficulty", filters.difficulty);
+  if (filters.approvalStatus && filters.approvalStatus !== "all") q.set("approvalStatus", filters.approvalStatus);
+  if (filters.mine) q.set("mine", "1");
+  if (filters.page) q.set("page", String(filters.page));
+  if (filters.limit) q.set("limit", String(filters.limit));
+
+  const res = await fetch(apiUrl(`/api/cf/library/questions?${q.toString()}`), {
+    credentials: "same-origin",
+    headers: await authHeaders(false),
+  });
+  const data = (await res.json()) as {
+    total?: number;
+    questions?: CanonicalQuestionRecord[];
+    error?: string;
+  };
+  if (!res.ok) throw new Error(data.error || "Không thể tải ngân hàng câu hỏi chuẩn.");
+  return { total: data.total || 0, questions: data.questions || [] };
+}
+
+export async function previewOrCommitLibraryImportEdge(input: {
+  format: LegacyImportFormat;
+  rawPayload: unknown;
+  defaults?: LegacyImportDefaults;
+  mode: "preview" | "commit";
+  archiveToR2?: boolean;
+}): Promise<{
+  ok: boolean;
+  mode: "preview" | "commit";
+  detectedFormat: Exclude<LegacyImportFormat, "auto">;
+  diagnostics?: LegacyImportPreviewResult["diagnostics"] & {
+    alreadyInDatabase?: number;
+    netNewQuestions?: number;
+  };
+  package?: LegacyImportPreviewResult["package"];
+  batchId?: string;
+  examsAdded?: number;
+  questionsAdded?: number;
+  questionsSkipped?: number;
+  r2ArchiveKey?: string;
+}> {
+  const res = await fetch(apiUrl("/api/cf/library/import"), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: await authHeaders(),
+    body: JSON.stringify(input),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Lỗi chuẩn hóa & nạp dữ liệu thư viện.");
+  return data;
+}
+
+export async function saveCanonicalQuestionEdge(
+  question: Partial<CanonicalQuestionRecord>,
+): Promise<{ ok: boolean; id: string }> {
+  const isUpdate = Boolean(question.id && !question.parentQuestionId);
+  const endpoint = isUpdate
+    ? apiUrl(`/api/cf/library/questions/${encodeURIComponent(question.id!)}`)
+    : apiUrl("/api/cf/library/questions");
+  const res = await fetch(endpoint, {
+    method: isUpdate ? "PUT" : "POST",
+    credentials: "same-origin",
+    headers: await authHeaders(),
+    body: JSON.stringify(question),
+  });
+  const data = (await res.json()) as { ok?: boolean; id?: string; error?: string };
+  if (!res.ok || !data.id) throw new Error(data.error || "Không thể lưu câu hỏi chuẩn hóa.");
+  return { ok: true, id: data.id };
+}
+
+export async function deleteCanonicalQuestionEdge(id: string): Promise<void> {
+  const res = await fetch(apiUrl(`/api/cf/library/questions/${encodeURIComponent(id)}`), {
+    method: "DELETE",
+    credentials: "same-origin",
+    headers: await authHeaders(false),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || "Không thể xóa câu hỏi.");
+  }
+}
+
+export async function deleteCanonicalExamEdge(id: string): Promise<void> {
+  const res = await fetch(apiUrl(`/api/cf/library/exams/${encodeURIComponent(id)}`), {
+    method: "DELETE",
+    credentials: "same-origin",
+    headers: await authHeaders(false),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || "Không thể xóa đề thi.");
+  }
+}
+
+export function getLibraryExportDownloadUrl(filters?: { subjectId?: string; grade?: number | "all" }): string {
+  const q = new URLSearchParams();
+  if (filters?.subjectId && filters.subjectId !== "all") q.set("subjectId", filters.subjectId);
+  if (filters?.grade !== undefined && filters.grade !== "all") q.set("grade", String(filters.grade));
+  const qs = q.toString();
+  return apiUrl(`/api/cf/library/export${qs ? `?${qs}` : ""}`);
+}
+
 

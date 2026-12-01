@@ -6,6 +6,10 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import {
+  registerParityLibraryRoutes,
+  type ParityLibraryStore,
+} from "./src/infrastructure/cloudflare/libraryParityExpress";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -181,6 +185,7 @@ interface EdgeParityStore {
     status: string;
     created_at: string;
   }>;
+  canonicalLibrary?: ParityLibraryStore;
 }
 
 function isSafeHttpsUrl(rawUrl: string): boolean {
@@ -281,6 +286,13 @@ function loadEdgeStore(): EdgeParityStore {
       offlineSubmissions: parsed.offlineSubmissions || {},
       lessonPlans: Array.isArray(parsed.lessonPlans) ? parsed.lessonPlans : [],
       sharedResources: parsed.sharedResources || {},
+      canonicalLibrary: parsed.canonicalLibrary || {
+        exams: [],
+        questions: [],
+        links: [],
+        batches: [],
+        bootstrapped: false,
+      },
     };
   } catch {
     return defaultStore;
@@ -497,8 +509,8 @@ async function startServer() {
       d1TablesReady: 16,
       tenantsCount: edgeStore.tenantsCount,
       learnersCount: Math.max(edgeStore.learnersCount, scan.learnersCount),
-      examsCount: Math.max(edgeStore.examsCount, scan.examsCount),
-      questionsCount: Math.max(edgeStore.questionsCount, scan.questionsCount),
+      examsCount: Math.max(edgeStore.examsCount, scan.examsCount, edgeStore.canonicalLibrary?.exams.length || 0),
+      questionsCount: Math.max(edgeStore.questionsCount, scan.questionsCount, edgeStore.canonicalLibrary?.questions.length || 0),
       mediaMirroredCount: edgeStore.mediaAssets.length,
       mediaExternalPendingCount: pendingCount,
       liveSessionsCount: edgeStore.liveSessions.length,
@@ -623,19 +635,81 @@ async function startServer() {
     res.sendFile(resolved);
   });
 
-  // Admin Token Middleware & Edge D1/R2 Local Parity Routes (/api/auth/verify, /api/items, /api/upload)
-  const checkLocalAdminToken = (authHeader?: string): { configured: boolean; valid: boolean } => {
-    const expected = (process.env.ADMIN_TOKEN || "").trim();
-    if (!expected) return { configured: false, valid: false };
-    if (!authHeader || !authHeader.startsWith("Bearer ")) return { configured: true, valid: false };
-    const token = authHeader.slice(7).trim();
-    if (token.length !== expected.length) return { configured: true, valid: false };
-    const valid = crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected));
-    return { configured: true, valid };
+  // Admin Token Middleware & Edge D1/R2 Local Parity Routes (/api/auth/*, /api/items, /api/upload)
+  const ADMIN_COOKIE_NAME = "tks_admin_session";
+  const ADMIN_COOKIE_TTL_SEC = 8 * 3600;
+
+  const parseReqCookie = (cookieHeader: string | undefined, name: string): string => {
+    if (!cookieHeader) return "";
+    for (const part of cookieHeader.split(";")) {
+      const idx = part.indexOf("=");
+      if (idx <= 0) continue;
+      if (part.slice(0, idx).trim() === name) {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      }
+    }
+    return "";
   };
 
+  const signLocalAdminCookie = (secret: string): string => {
+    const exp = Math.floor(Date.now() / 1000) + ADMIN_COOKIE_TTL_SEC;
+    const payload = `admin.${exp}`;
+    const sig = crypto.createHmac("sha256", secret).update(payload).digest("hex").slice(0, 32);
+    return `${ADMIN_COOKIE_NAME}=${encodeURIComponent(`${payload}.${sig}`)}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=${ADMIN_COOKIE_TTL_SEC}`;
+  };
+
+  const verifyLocalAdminCookie = (cookieHeader: string | undefined, secret: string): boolean => {
+    const raw = parseReqCookie(cookieHeader, ADMIN_COOKIE_NAME);
+    if (!raw) return false;
+    const parts = raw.split(".");
+    if (parts.length !== 3 || parts[0] !== "admin") return false;
+    const exp = Number(parts[1]);
+    if (!Number.isFinite(exp) || exp <= Math.floor(Date.now() / 1000)) return false;
+    const expected = crypto
+      .createHmac("sha256", secret)
+      .update(`${parts[0]}.${parts[1]}`)
+      .digest("hex")
+      .slice(0, 32);
+    if (parts[2].length !== expected.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(parts[2]), Buffer.from(expected));
+  };
+
+  const checkLocalAdminToken = (
+    req: express.Request,
+  ): { configured: boolean; valid: boolean } => {
+    const expected = (process.env.ADMIN_TOKEN || "").trim();
+    if (!expected) return { configured: false, valid: false };
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      const token = authHeader.slice(7).trim();
+      if (
+        token.length === expected.length &&
+        crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected))
+      ) {
+        return { configured: true, valid: true };
+      }
+    }
+    if (verifyLocalAdminCookie(req.headers.cookie, expected)) {
+      return { configured: true, valid: true };
+    }
+    return { configured: true, valid: false };
+  };
+
+  app.get("/api/auth/session", (req, res) => {
+    const check = checkLocalAdminToken(req);
+    res.json({ authenticated: check.valid, configured: check.configured });
+  });
+
+  app.post("/api/auth/logout", (_req, res) => {
+    res.setHeader(
+      "Set-Cookie",
+      `${ADMIN_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/api; Max-Age=0`,
+    );
+    res.json({ success: true });
+  });
+
   app.post("/api/auth/verify", (req, res) => {
-    const check = checkLocalAdminToken(req.headers.authorization);
+    const check = checkLocalAdminToken(req);
     if (!check.configured) {
       res.status(503).json({
         success: false,
@@ -647,6 +721,8 @@ async function startServer() {
       res.status(401).json({ success: false, error: "Sai Admin Token" });
       return;
     }
+    const secret = (process.env.ADMIN_TOKEN || "").trim();
+    res.setHeader("Set-Cookie", signLocalAdminCookie(secret));
     res.json({ success: true });
   });
 
@@ -656,7 +732,7 @@ async function startServer() {
   });
 
   app.post("/api/items", (req, res) => {
-    const check = checkLocalAdminToken(req.headers.authorization);
+    const check = checkLocalAdminToken(req);
     if (!check.configured) {
       res.status(503).json({ success: false, error: "ADMIN_TOKEN chưa được cấu hình." });
       return;
@@ -687,7 +763,7 @@ async function startServer() {
   });
 
   app.put("/api/items", (req, res) => {
-    const check = checkLocalAdminToken(req.headers.authorization);
+    const check = checkLocalAdminToken(req);
     if (!check.configured || !check.valid) {
       res.status(check.configured ? 401 : 503).json({ success: false, error: "Unauthorized" });
       return;
@@ -713,7 +789,7 @@ async function startServer() {
   });
 
   app.delete("/api/items", (req, res) => {
-    const check = checkLocalAdminToken(req.headers.authorization);
+    const check = checkLocalAdminToken(req);
     if (!check.configured || !check.valid) {
       res.status(check.configured ? 401 : 503).json({ success: false, error: "Unauthorized" });
       return;
@@ -732,7 +808,7 @@ async function startServer() {
     "/api/upload",
     express.raw({ type: "multipart/form-data", limit: "15mb" }),
     async (req, res) => {
-      const check = checkLocalAdminToken(req.headers.authorization);
+      const check = checkLocalAdminToken(req);
       if (!check.configured) {
         res.status(503).json({
           success: false,
@@ -785,6 +861,31 @@ async function startServer() {
       }
     },
   );
+
+  // Standardized Federated Library Parity Routes (/api/cf/library/*)
+  registerParityLibraryRoutes({
+    app,
+    rootDir: __dirname,
+    getStore: () => {
+      if (!edgeStore.canonicalLibrary) {
+        edgeStore.canonicalLibrary = {
+          exams: [],
+          questions: [],
+          links: [],
+          batches: [],
+          bootstrapped: false,
+        };
+      }
+      return edgeStore.canonicalLibrary;
+    },
+    saveStore: () => saveEdgeStore(edgeStore),
+    verifyUser: verifyBearerUser,
+    isAdminTokenOrUser: (req, user) => {
+      const check = checkLocalAdminToken(req);
+      if (check.configured && check.valid) return true;
+      return Boolean(user && user.emailVerified && user.email === ROOT_ADMIN_EMAIL);
+    },
+  });
 
   // Live Classroom Sessions (Google Meet / Zoom / Livestream)
   app.get("/api/cf/live-sessions", (req, res) => {
@@ -1326,6 +1427,47 @@ Nguyên tắc sư phạm BẮT BUỘC:
       const useLite = Boolean(followUp && followUp.length < 180);
       const modelName = useLite ? "gemini-3.1-flash-lite" : "gemini-4-hydrogen";
       const thinkingLevel = useLite ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
+      const wantsStream =
+        Boolean((req.body as { stream?: boolean })?.stream) ||
+        String(req.headers.accept || "").includes("text/event-stream");
+
+      if (wantsStream) {
+        res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
+        res.setHeader("Connection", "keep-alive");
+
+        const streamResp = await ai.models.generateContentStream({
+          model: modelName,
+          contents,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel },
+          },
+        });
+
+        let fullText = "";
+        for await (const chunk of streamResp) {
+          const delta = chunk.text || "";
+          if (delta) {
+            fullText += delta;
+            res.write(`data: ${JSON.stringify({ delta, model: modelName })}\n\n`);
+          }
+        }
+        const trimmed = fullText.trim();
+        if (isInitialHint && trimmed) {
+          edgeStore.aiCache[cacheKey] = {
+            reply: trimmed,
+            model: modelName,
+            hitCount: 1,
+            tokensSaved: 0,
+            createdAt: new Date().toISOString(),
+          };
+          saveEdgeStore(edgeStore);
+        }
+        res.write(`data: ${JSON.stringify({ done: true, reply: trimmed, model: modelName })}\n\n`);
+        res.end();
+        return;
+      }
 
       const response = await ai.models.generateContent({
         model: modelName,
@@ -1357,7 +1499,12 @@ Nguyên tắc sư phạm BẮT BUỘC:
     } catch (error) {
       console.error("[/api/ai-tutor] Error:", error);
       const message = error instanceof Error ? error.message : "Lỗi máy chủ Gia sư AI.";
-      res.status(500).json({ error: message });
+      if (!res.headersSent) {
+        res.status(500).json({ error: message });
+      } else {
+        res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
+        res.end();
+      }
     }
   });
 
@@ -1885,11 +2032,65 @@ YÊU CẦU:
   const httpServer = http.createServer(app);
 
   if (!IS_PROD) {
+    // Serve a WebSocket-free @vite/client shim because AI Studio / Cloud Run preview
+    // runs with HMR disabled and rejects WebSocket upgrades to Vite HMR.
+    app.get("/@vite/client", (_req, res) => {
+      res.type("application/javascript");
+      res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement("style");
+    style.setAttribute("type", "text/css");
+    style.setAttribute("data-vite-dev-id", id);
+    style.textContent = content;
+    document.head.appendChild(style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style && style.parentNode) {
+    style.parentNode.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== "." && url[0] !== "/") return url;
+  const pathname = url.replace(/[?#].*$/, "");
+  const { search, hash } = new URL(url, "http://vite.dev");
+  return pathname + "?" + queryToInject + (search ? "&" + search.slice(1) : "") + (hash || "");
+}
+export function createHotContext() {
+  const noop = () => {};
+  return {
+    data: {},
+    accept: noop,
+    acceptExports: noop,
+    dispose: noop,
+    prune: noop,
+    invalidate: noop,
+    decline: noop,
+    on: noop,
+    off: noop,
+    send: noop,
+  };
+}
+export class ErrorOverlay extends HTMLElement {
+  close() { this.remove(); }
+}
+`);
+    });
+
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
       },
       appType: "spa",
     });

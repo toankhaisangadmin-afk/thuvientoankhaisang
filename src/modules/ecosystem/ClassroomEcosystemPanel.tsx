@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { LiveWorkspaceClassroomHub } from "../../components/LiveWorkspaceClassroomHub";
 import { AdminReportAndDigitalGradebookPanel } from "./AdminReportAndDigitalGradebookPanel";
+import { getEdgeAuthHeaders } from "../../adapters/cloudflareEdgeClient";
 import { MathToolbar } from "../../components/MathToolbar";
 import { MathRenderer } from "../vinatest/MathRenderer";
 import type {
@@ -684,7 +685,7 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
     try {
       const resp = await fetch("/api/ai-grade-submission", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: await getEdgeAuthHeaders(),
         body: JSON.stringify({
           assignmentTitle: sub.title,
           studentName: sub.studentName,
@@ -819,7 +820,7 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
       const reportUrl = `${window.location.origin}/?report=${reportId}`;
       const resp = await fetch("/api/parent-report/dispatch", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: await getEdgeAuthHeaders(),
         body: JSON.stringify({
           reportId,
           studentName: reportTargetMember.studentName,
