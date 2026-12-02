@@ -23,6 +23,14 @@ import {
   validateAiPracticeGradeResult,
   wrapUntrustedBlock,
 } from "./src/core/ai-security";
+import {
+  DEFAULT_FEATURE_ENTITLEMENTS,
+  evaluateFeatureAccess,
+  getFeatureTierFromConfig,
+  normalizeFeatureEntitlementConfig,
+  type FeatureEntitlementConfig,
+  type FeatureKey,
+} from "./src/core/feature-entitlements";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -241,6 +249,28 @@ interface EdgeParityStore {
     created_at: string;
   }>;
   canonicalLibrary?: ParityLibraryStore;
+  featureConfig?: FeatureEntitlementConfig;
+  registeredMembers?: Record<
+    string,
+    {
+      uid: string;
+      email: string;
+      displayName: string;
+      personaMode: "student" | "teacher" | "volunteer";
+      registeredRole: "student" | "teacher";
+      schoolName: string;
+      gradeOrSubject: string;
+      phone: string;
+      verificationDetail: string;
+      accessStatus: "pending" | "approved" | "revoked";
+      planTier: "free" | "paid";
+      identityStatus: "unverified" | "pending_review" | "verified" | "rejected";
+      registrationCompleted: boolean;
+      approvedBy?: string;
+      approvedAt?: string;
+      updatedAt: string;
+    }
+  >;
 }
 
 function isSafeHttpsUrl(rawUrl: string): boolean {
@@ -318,6 +348,8 @@ function loadEdgeStore(): EdgeParityStore {
         batches: [],
         bootstrapped: false,
       },
+      featureConfig: normalizeFeatureEntitlementConfig(parsed.featureConfig),
+      registeredMembers: parsed.registeredMembers || {},
     };
   } catch {
     return defaultStore;
@@ -758,9 +790,48 @@ async function startServer() {
     return { configured: true, valid: false };
   };
 
-  app.get("/api/auth/session", (req, res) => {
-    const check = checkLocalAdminToken(req);
-    res.json({ authenticated: check.valid, configured: check.configured });
+  const checkWarehouseAdmin = async (
+    req: express.Request,
+  ): Promise<{
+    authorized: boolean;
+    authMethod: "token" | "google" | null;
+    googleAdminEmail: string | null;
+    tokenConfigured: boolean;
+  }> => {
+    const tokenCheck = checkLocalAdminToken(req);
+    if (tokenCheck.valid) {
+      return {
+        authorized: true,
+        authMethod: "token",
+        googleAdminEmail: null,
+        tokenConfigured: tokenCheck.configured,
+      };
+    }
+    const bearerUser = await verifyBearerUser(req.headers.authorization);
+    if (isVerifiedRootAdmin(bearerUser)) {
+      return {
+        authorized: true,
+        authMethod: "google",
+        googleAdminEmail: bearerUser?.email || null,
+        tokenConfigured: tokenCheck.configured,
+      };
+    }
+    return {
+      authorized: false,
+      authMethod: null,
+      googleAdminEmail: null,
+      tokenConfigured: tokenCheck.configured,
+    };
+  };
+
+  app.get("/api/auth/session", async (req, res) => {
+    const authInfo = await checkWarehouseAdmin(req);
+    res.json({
+      authenticated: authInfo.authorized,
+      configured: authInfo.tokenConfigured || true,
+      authMethod: authInfo.authMethod,
+      googleAdminEmail: authInfo.googleAdminEmail,
+    });
   });
 
   app.post("/api/auth/logout", (_req, res) => {
@@ -794,14 +865,13 @@ async function startServer() {
     res.json({ data: items });
   });
 
-  app.post("/api/items", (req, res) => {
-    const check = checkLocalAdminToken(req);
-    if (!check.configured) {
-      res.status(503).json({ success: false, error: "ADMIN_TOKEN chưa được cấu hình." });
-      return;
-    }
-    if (!check.valid) {
-      res.status(401).json({ success: false, error: "Unauthorized" });
+  app.post("/api/items", async (req, res) => {
+    const authInfo = await checkWarehouseAdmin(req);
+    if (!authInfo.authorized) {
+      res.status(401).json({
+        success: false,
+        error: "Yêu cầu đăng nhập Gmail Quản trị (Google Auth) hoặc Mã xác thực Quản trị.",
+      });
       return;
     }
     const title = String(req.body?.title || "").trim().slice(0, 200);
@@ -825,10 +895,10 @@ async function startServer() {
     res.status(201).json({ success: true, meta: { last_row_id: nextId }, item });
   });
 
-  app.put("/api/items", (req, res) => {
-    const check = checkLocalAdminToken(req);
-    if (!check.configured || !check.valid) {
-      res.status(check.configured ? 401 : 503).json({ success: false, error: "Unauthorized" });
+  app.put("/api/items", async (req, res) => {
+    const authInfo = await checkWarehouseAdmin(req);
+    if (!authInfo.authorized) {
+      res.status(401).json({ success: false, error: "Unauthorized" });
       return;
     }
     const id = Number(req.query.id);
@@ -851,10 +921,10 @@ async function startServer() {
     res.json({ success: true });
   });
 
-  app.delete("/api/items", (req, res) => {
-    const check = checkLocalAdminToken(req);
-    if (!check.configured || !check.valid) {
-      res.status(check.configured ? 401 : 503).json({ success: false, error: "Unauthorized" });
+  app.delete("/api/items", async (req, res) => {
+    const authInfo = await checkWarehouseAdmin(req);
+    if (!authInfo.authorized) {
+      res.status(401).json({ success: false, error: "Unauthorized" });
       return;
     }
     const id = Number(req.query.id);
@@ -871,16 +941,12 @@ async function startServer() {
     "/api/upload",
     express.raw({ type: "multipart/form-data", limit: "15mb" }),
     async (req, res) => {
-      const check = checkLocalAdminToken(req);
-      if (!check.configured) {
-        res.status(503).json({
+      const authInfo = await checkWarehouseAdmin(req);
+      if (!authInfo.authorized) {
+        res.status(401).json({
           success: false,
-          error: "ADMIN_TOKEN chưa được cấu hình trong .env hoặc Cloudflare Secrets.",
+          error: "Yêu cầu đăng nhập Gmail Quản trị (Google Auth) hoặc Mã xác thực Quản trị.",
         });
-        return;
-      }
-      if (!check.valid) {
-        res.status(401).json({ success: false, error: "Unauthorized" });
         return;
       }
       try {
@@ -1450,6 +1516,248 @@ async function startServer() {
   });
 
   // ===========================================================================
+  // MEMBER REGISTRATION, IDENTITY VERIFICATION & FREE/PAID FEATURE CONFIG
+  // ===========================================================================
+
+  const verifyTurnstileServer = async (token: unknown, remoteIp?: string): Promise<boolean> => {
+    const secret = (process.env.CLOUDFLARE_TURNSTILE_SECRET_KEY || "").trim();
+    if (!secret) return true;
+    const responseToken = typeof token === "string" ? token.trim() : "";
+    if (!responseToken) return false;
+    try {
+      const form = new URLSearchParams();
+      form.set("secret", secret);
+      form.set("response", responseToken);
+      if (remoteIp) form.set("remoteip", remoteIp);
+      const r = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+        method: "POST",
+        body: form,
+      });
+      if (!r.ok) return false;
+      const data = (await r.json()) as { success?: boolean };
+      return Boolean(data.success);
+    } catch {
+      return false;
+    }
+  };
+
+  const enforceExpressFeatureAccess = (
+    featureKey: FeatureKey,
+    req: express.Request,
+    user: { uid: string; email: string; emailVerified: boolean; name: string } | null,
+    res: express.Response,
+  ): boolean => {
+    const tokenCheck = checkLocalAdminToken(req);
+    if (tokenCheck.valid || isVerifiedRootAdmin(user)) return true;
+
+    const config = normalizeFeatureEntitlementConfig(
+      edgeStore.featureConfig || DEFAULT_FEATURE_ENTITLEMENTS,
+    );
+    const tierRequired = getFeatureTierFromConfig(featureKey, config);
+    if (tierRequired === "disabled") {
+      res.status(403).json({
+        error: "Tính năng này hiện đang được Quản trị viên tạm đóng.",
+        code: "feature_disabled",
+      });
+      return false;
+    }
+
+    if (!user) return true;
+    const member = edgeStore.registeredMembers?.[user.uid];
+    if (!member) return true;
+
+    const evalRes = evaluateFeatureAccess({
+      featureKey,
+      profile: {
+        personaMode: member.personaMode,
+        accountStatus: member.accessStatus === "revoked" ? "suspended" : "active",
+        accessStatus: member.accessStatus,
+        planTier: member.planTier,
+      },
+      isAdmin: false,
+      config,
+    });
+    if (!evalRes.allowed) {
+      res.status(403).json({
+        error: evalRes.reason || "Tài khoản chưa được cấp quyền sử dụng tính năng này.",
+        code: evalRes.code,
+        requiredTier: evalRes.tierRequired,
+      });
+      return false;
+    }
+    return true;
+  };
+
+  app.get("/api/cf/feature-config", (_req, res) => {
+    const config = normalizeFeatureEntitlementConfig(
+      edgeStore.featureConfig || DEFAULT_FEATURE_ENTITLEMENTS,
+    );
+    res.json({ ok: true, config });
+  });
+
+  app.put("/api/cf/admin/feature-config", async (req, res) => {
+    const tokenCheck = checkLocalAdminToken(req);
+    const user = tokenCheck.valid ? null : await verifyBearerUser(req.headers.authorization);
+    const isAdmin = tokenCheck.valid || isVerifiedRootAdmin(user);
+    if (!isAdmin) {
+      res.status(403).json({ error: "Chỉ Quản trị viên mới có quyền cấu hình gói tính năng." });
+      return;
+    }
+    const prev = normalizeFeatureEntitlementConfig(
+      edgeStore.featureConfig || DEFAULT_FEATURE_ENTITLEMENTS,
+    );
+    const normalized = normalizeFeatureEntitlementConfig(req.body || {});
+    normalized.version = (prev.version || 1) + 1;
+    normalized.updatedAt = new Date().toISOString();
+    normalized.updatedBy = user?.email || user?.name || "Admin";
+    edgeStore.featureConfig = normalized;
+    saveEdgeStore(edgeStore);
+    res.json({ ok: true, config: normalized });
+  });
+
+  app.get("/api/cf/member/me", async (req, res) => {
+    const user = await verifyBearerUser(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ error: "Yêu cầu đăng nhập." });
+      return;
+    }
+    const member = edgeStore.registeredMembers?.[user.uid] || null;
+    res.json({ ok: true, member });
+  });
+
+  app.post("/api/cf/member/register", async (req, res) => {
+    const user = await verifyBearerUser(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ error: "Yêu cầu đăng nhập Google." });
+      return;
+    }
+    if (!user.emailVerified) {
+      res.status(403).json({ error: "Tài khoản Google chưa xác minh email (emailVerified)." });
+      return;
+    }
+    const body = (req.body || {}) as {
+      displayName?: string;
+      role?: string;
+      schoolName?: string;
+      gradeOrSubject?: string;
+      phone?: string;
+      nationalOrTeacherCode?: string;
+      verificationDetail?: string;
+      turnstileToken?: string;
+    };
+    const turnstileOk = await verifyTurnstileServer(body.turnstileToken, req.ip);
+    if (!turnstileOk) {
+      res.status(403).json({ error: "Xác thực chống bot Turnstile chưa đạt. Vui lòng thử lại." });
+      return;
+    }
+    if (!edgeStore.registeredMembers) edgeStore.registeredMembers = {};
+    const existing = edgeStore.registeredMembers[user.uid];
+    if (existing?.accessStatus === "revoked") {
+      res.status(403).json({ error: "Tài khoản này đã bị Quản trị viên thu hồi quyền truy cập." });
+      return;
+    }
+
+    const role = body.role === "teacher" ? "teacher" : "student";
+    const rootAdmin = isRootAdminEmail(user.email);
+    const nextAccess = rootAdmin
+      ? "approved"
+      : existing?.accessStatus === "approved"
+        ? "approved"
+        : "pending";
+    const nextPlan = rootAdmin ? "paid" : existing?.planTier === "paid" ? "paid" : "free";
+    const nextIdentity = rootAdmin
+      ? "verified"
+      : existing?.identityStatus === "verified"
+        ? "verified"
+        : "pending_review";
+    const now = new Date().toISOString();
+
+    edgeStore.registeredMembers[user.uid] = {
+      uid: user.uid,
+      email: user.email,
+      displayName: sanitizePromptText(body.displayName || user.name, 120) || user.name,
+      personaMode: role,
+      registeredRole: role,
+      schoolName: sanitizePromptText(body.schoolName, 160),
+      gradeOrSubject: sanitizePromptText(body.gradeOrSubject, 120),
+      phone: sanitizePromptText(body.phone, 40),
+      verificationDetail: sanitizePromptText(
+        `${body.nationalOrTeacherCode ? `[Mã ${body.nationalOrTeacherCode}] ` : ""}${body.verificationDetail || ""}`,
+        500,
+      ),
+      accessStatus: nextAccess,
+      planTier: nextPlan,
+      identityStatus: nextIdentity,
+      registrationCompleted: true,
+      approvedBy: existing?.approvedBy,
+      approvedAt: existing?.approvedAt,
+      updatedAt: now,
+    };
+    saveEdgeStore(edgeStore);
+
+    res.json({
+      ok: true,
+      accessStatus: nextAccess,
+      planTier: nextPlan,
+      identityStatus: nextIdentity,
+    });
+  });
+
+  app.post("/api/cf/admin/member-access", async (req, res) => {
+    const tokenCheck = checkLocalAdminToken(req);
+    const user = tokenCheck.valid ? null : await verifyBearerUser(req.headers.authorization);
+    const isAdmin = tokenCheck.valid || isVerifiedRootAdmin(user);
+    if (!isAdmin) {
+      res.status(403).json({ error: "Chỉ Quản trị viên mới có quyền cấp/huỷ truy cập." });
+      return;
+    }
+    const body = (req.body || {}) as {
+      targetUid?: string;
+      targetName?: string;
+      targetEmail?: string;
+      accessStatus?: "pending" | "approved" | "revoked";
+      planTier?: "free" | "paid";
+      identityStatus?: "unverified" | "pending_review" | "verified" | "rejected";
+      personaMode?: "student" | "teacher" | "volunteer";
+    };
+    const targetUid = String(body.targetUid || "").trim();
+    if (!targetUid) {
+      res.status(400).json({ error: "Thiếu targetUid." });
+      return;
+    }
+    if (!edgeStore.registeredMembers) edgeStore.registeredMembers = {};
+    const existing = edgeStore.registeredMembers[targetUid];
+    const now = new Date().toISOString();
+    const approver = user?.email || user?.name || "Admin";
+
+    edgeStore.registeredMembers[targetUid] = {
+      uid: targetUid,
+      email: String(body.targetEmail || existing?.email || `${targetUid}@toankhaisang.app`).slice(0, 200),
+      displayName: String(body.targetName || existing?.displayName || "Thành viên Khai Sáng").slice(0, 120),
+      personaMode: body.personaMode || existing?.personaMode || "student",
+      registeredRole:
+        body.personaMode === "teacher"
+          ? "teacher"
+          : existing?.registeredRole || "student",
+      schoolName: existing?.schoolName || "",
+      gradeOrSubject: existing?.gradeOrSubject || "",
+      phone: existing?.phone || "",
+      verificationDetail: existing?.verificationDetail || "",
+      accessStatus: body.accessStatus || existing?.accessStatus || "approved",
+      planTier: body.planTier || existing?.planTier || "free",
+      identityStatus: body.identityStatus || existing?.identityStatus || "verified",
+      registrationCompleted: existing?.registrationCompleted ?? true,
+      approvedBy:
+        body.accessStatus === "approved" ? approver : existing?.approvedBy,
+      approvedAt:
+        body.accessStatus === "approved" ? now : existing?.approvedAt,
+      updatedAt: now,
+    };
+    saveEdgeStore(edgeStore);
+    res.json({ ok: true });
+  });
+
+  // ===========================================================================
   // AI ENDPOINTS WITH TWO-TIER CACHE & TOKEN OPTIMIZATION
   // ===========================================================================
 
@@ -1457,6 +1765,9 @@ async function startServer() {
   app.post("/api/ai-tutor", async (req, res) => {
     try {
       const user = await verifyBearerUser(req.headers.authorization);
+      if (!enforceExpressFeatureAccess("student_ai_socratic_tutor", req, user, res)) {
+        return;
+      }
       const rateKey = user?.uid || req.ip || "anon";
       if (!checkRateLimit(`ai-tutor:${rateKey}`, 25)) {
         res.status(429).json({ error: "Bạn đang hỏi quá nhanh. Vui lòng đợi 1 phút rồi thử lại." });
@@ -1617,6 +1928,9 @@ ${AI_GUARDRAIL_SYSTEM_RULE}`;
   app.post("/api/ai-remix-question", async (req, res) => {
     try {
       const user = await verifyBearerUser(req.headers.authorization);
+      if (!enforceExpressFeatureAccess("teacher_ai_remix", req, user, res)) {
+        return;
+      }
       const rateKey = user?.uid || req.ip || "anon";
       if (!checkRateLimit(`ai-remix:${rateKey}`, 15)) {
         res.status(429).json({ error: "Vượt giới hạn tốc độ biên soạn AI trong phút." });
@@ -1731,6 +2045,9 @@ QUY TẮC BẮT BUỘC:
   app.post("/api/ai-grade-submission", async (req, res) => {
     try {
       const user = await verifyBearerUser(req.headers.authorization);
+      if (!enforceExpressFeatureAccess("teacher_ai_grading", req, user, res)) {
+        return;
+      }
       const rateKey = user?.uid || req.ip || "anon";
       if (!checkRateLimit(`ai-grade:${rateKey}`, 20)) {
         res.status(429).json({ error: "Vượt giới hạn tốc độ chấm bài AI trong phút." });
@@ -1803,6 +2120,9 @@ Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10), chỉ ra rõ điểm 
   app.post("/api/ai-grade-practice", async (req, res) => {
     try {
       const user = await verifyBearerUser(req.headers.authorization);
+      if (!enforceExpressFeatureAccess("student_ai_dual_grade", req, user, res)) {
+        return;
+      }
       const rateKey = user?.uid || req.ip || "anon";
       if (!checkRateLimit(`ai-practice-grade:${rateKey}`, 20)) {
         res.status(429).json({ error: "Vượt giới hạn tốc độ chấm bài AI trong phút." });
@@ -1995,6 +2315,9 @@ Dùng LaTeX $...$ nếu có công thức toán.`;
   app.post("/api/ai-lesson-plan", async (req, res) => {
     try {
       const user = await verifyBearerUser(req.headers.authorization);
+      if (!enforceExpressFeatureAccess("teacher_ai_lesson_5512", req, user, res)) {
+        return;
+      }
       const rateKey = user?.uid || req.ip || "anon";
       if (!checkRateLimit(`ai-lesson:${rateKey}`, 10)) {
         res.status(429).json({ error: "Vượt giới hạn tốc độ soạn giáo án AI trong phút." });
@@ -2179,6 +2502,9 @@ YÊU CẦU ĐẦU RA CHUẨN MỰC:
   app.post("/api/ai-admin-report", async (req, res) => {
     try {
       const user = await verifyBearerUser(req.headers.authorization);
+      if (!enforceExpressFeatureAccess("teacher_ai_admin_report", req, user, res)) {
+        return;
+      }
       const rateKey = user?.uid || req.ip || "anon";
       if (!checkRateLimit(`ai-report:${rateKey}`, 10)) {
         res.status(429).json({ error: "Vượt giới hạn tốc độ tổng hợp báo cáo AI trong phút." });

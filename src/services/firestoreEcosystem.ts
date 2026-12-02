@@ -40,6 +40,14 @@ import type {
   UserPrivateContactDoc,
   UserProfileDoc,
 } from "../modules/vinatest/vinatest-types";
+import {
+  DEFAULT_FEATURE_ENTITLEMENTS,
+  normalizeFeatureEntitlementConfig,
+  type FeatureEntitlementConfig,
+  type IdentityVerificationStatus,
+  type MemberAccessStatus,
+  type MemberPlanTier,
+} from "../core/feature-entitlements";
 
 export const ROOT_ADMIN_EMAIL = "toankhaisangadmin@gmail.com";
 export const ROOT_ADMIN_EMAILS = [
@@ -82,14 +90,16 @@ export async function ensureUserProfile(params: {
   uid: string;
   displayName: string;
   email?: string | null;
+  emailVerified?: boolean;
 }): Promise<UserProfileDoc> {
   const userPath = `users/${params.uid}`;
   const ref = doc(db, "users", params.uid);
+  const rootAdmin = Boolean(params.emailVerified && isRootAdminEmail(params.email));
 
   const buildDefaultProfile = (): UserProfileDoc => ({
     uid: params.uid,
     displayName: clampStr(params.displayName, 120) || "Thành viên Khai Sáng",
-    personaMode: "student",
+    personaMode: rootAdmin ? "teacher" : "student",
     stars: 0,
     xp: 0,
     mentorXp: 0,
@@ -98,6 +108,12 @@ export async function ensureUserProfile(params: {
     freezeTokens: 0,
     todayStreakStatus: "NOT_STREAK",
     strongTopics: [],
+    accountStatus: "active",
+    accessStatus: rootAdmin ? "approved" : "pending",
+    planTier: rootAdmin ? "paid" : "free",
+    identityStatus: rootAdmin ? "verified" : "unverified",
+    registrationCompleted: rootAdmin ? true : false,
+    googleEmailVerified: Boolean(params.emailVerified),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -105,7 +121,25 @@ export async function ensureUserProfile(params: {
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      return snap.data() as UserProfileDoc;
+      const existing = snap.data() as UserProfileDoc;
+      if (
+        rootAdmin &&
+        (existing.accessStatus !== "approved" ||
+          existing.planTier !== "paid" ||
+          !existing.registrationCompleted)
+      ) {
+        const patch: Partial<UserProfileDoc> = {
+          accessStatus: "approved",
+          planTier: "paid",
+          identityStatus: "verified",
+          registrationCompleted: true,
+          googleEmailVerified: true,
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(ref, patch, { merge: true }).catch(() => undefined);
+        return { ...existing, ...patch };
+      }
+      return existing;
     }
 
     const profile = buildDefaultProfile();
@@ -116,6 +150,9 @@ export async function ensureUserProfile(params: {
       await setDoc(privRef, {
         uid: params.uid,
         email: clampStr(params.email, 200),
+        phone: "",
+        verificationDetail: "",
+        nationalOrTeacherCode: "",
         parentEmail: "",
         parentZalo: "",
         parentMessenger: "",
@@ -218,6 +255,9 @@ export async function savePrivateContact(
       await setDoc(ref, {
         uid,
         email: clampStr(contact.email, 200),
+        phone: clampStr(contact.phone, 40),
+        verificationDetail: clampStr(contact.verificationDetail, 500),
+        nationalOrTeacherCode: clampStr(contact.nationalOrTeacherCode, 80),
         parentEmail: clampStr(contact.parentEmail, 200),
         parentZalo: clampStr(contact.parentZalo, 60),
         parentMessenger: clampStr(contact.parentMessenger, 120),
@@ -226,6 +266,9 @@ export async function savePrivateContact(
     } else {
       await updateDoc(ref, {
         email: clampStr(contact.email ?? snap.data().email, 200),
+        phone: clampStr(contact.phone ?? snap.data().phone, 40),
+        verificationDetail: clampStr(contact.verificationDetail ?? snap.data().verificationDetail, 500),
+        nationalOrTeacherCode: clampStr(contact.nationalOrTeacherCode ?? snap.data().nationalOrTeacherCode, 80),
         parentEmail: clampStr(contact.parentEmail ?? snap.data().parentEmail, 200),
         parentZalo: clampStr(contact.parentZalo ?? snap.data().parentZalo, 60),
         parentMessenger: clampStr(contact.parentMessenger ?? snap.data().parentMessenger, 120),
@@ -235,6 +278,58 @@ export async function savePrivateContact(
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
+}
+
+export async function submitMemberRegistration(params: {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  displayName: string;
+  role: "student" | "teacher";
+  schoolName: string;
+  gradeOrSubject: string;
+  phone: string;
+  nationalOrTeacherCode: string;
+  verificationDetail: string;
+  identityNote?: string;
+}): Promise<void> {
+  if (!params.emailVerified) {
+    throw new Error("Tài khoản Google chưa xác minh email (emailVerified).");
+  }
+  const userRef = doc(db, "users", params.uid);
+  const snap = await getDoc(userRef);
+  const existing = snap.exists() ? (snap.data() as UserProfileDoc) : null;
+  if (existing?.accessStatus === "revoked") {
+    throw new Error("Tài khoản này đã bị thu hồi quyền truy cập bởi Quản trị viên.");
+  }
+
+  const keepApproved = existing?.accessStatus === "approved";
+
+  await updateDoc(userRef, {
+    displayName: clampStr(params.displayName, 120),
+    personaMode: params.role,
+    registeredRole: params.role,
+    schoolName: clampStr(params.schoolName, 160),
+    gradeOrSubject: clampStr(params.gradeOrSubject, 120),
+    identityNote: clampStr(params.identityNote || params.verificationDetail, 500),
+    registrationCompleted: true,
+    googleEmailVerified: true,
+    registeredAt: serverTimestamp(),
+    ...(keepApproved
+      ? {}
+      : {
+          accessStatus: "pending",
+          identityStatus: "pending_review",
+        }),
+    updatedAt: serverTimestamp(),
+  });
+
+  await savePrivateContact(params.uid, {
+    email: clampStr(params.email, 200),
+    phone: clampStr(params.phone, 40),
+    nationalOrTeacherCode: clampStr(params.nationalOrTeacherCode, 80),
+    verificationDetail: clampStr(params.verificationDetail, 500),
+  });
 }
 
 export function subscribeCommunityHelpers(
@@ -1465,6 +1560,97 @@ export async function adminTriageHelpTicket(params: {
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminReviewMemberAccess(params: {
+  targetUid: string;
+  targetName: string;
+  accessStatus?: MemberAccessStatus;
+  planTier?: MemberPlanTier;
+  identityStatus?: IdentityVerificationStatus;
+  personaMode?: PersonaMode;
+  actor: AdminActorContext;
+}): Promise<void> {
+  const path = `users/${params.targetUid}`;
+  try {
+    const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    const changes: string[] = [];
+    if (params.accessStatus !== undefined) {
+      payload.accessStatus = params.accessStatus;
+      if (params.accessStatus === "approved") {
+        payload.approvedBy = clampStr(params.actor.displayName || params.actor.email, 120);
+        payload.approvedAt = serverTimestamp();
+      }
+      changes.push(`quyền truy cập -> ${params.accessStatus}`);
+    }
+    if (params.planTier !== undefined) {
+      payload.planTier = params.planTier;
+      changes.push(`gói -> ${params.planTier}`);
+    }
+    if (params.identityStatus !== undefined) {
+      payload.identityStatus = params.identityStatus;
+      changes.push(`danh tính -> ${params.identityStatus}`);
+    }
+    if (params.personaMode !== undefined) {
+      payload.personaMode = params.personaMode;
+      changes.push(`vai trò -> ${params.personaMode}`);
+    }
+    await updateDoc(doc(db, "users", params.targetUid), payload);
+    await logAdminAction({
+      actor: params.actor,
+      actionType:
+        params.planTier !== undefined && params.accessStatus === undefined
+          ? "plan_tier_change"
+          : "access_review",
+      targetType: "user",
+      targetId: params.targetUid,
+      summary: `Xét duyệt thành viên ${params.targetName}: ${changes.join(", ")}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeFeatureEntitlements(
+  onUpdate: (config: FeatureEntitlementConfig) => void,
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, "systemConfig", "featureEntitlements"),
+    (snap) => {
+      if (snap.exists()) {
+        onUpdate(normalizeFeatureEntitlementConfig(snap.data()));
+      } else {
+        onUpdate(DEFAULT_FEATURE_ENTITLEMENTS);
+      }
+    },
+    () => onUpdate(DEFAULT_FEATURE_ENTITLEMENTS),
+  );
+}
+
+export async function saveFeatureEntitlementsConfig(
+  config: FeatureEntitlementConfig,
+  actor: AdminActorContext,
+): Promise<FeatureEntitlementConfig> {
+  const path = "systemConfig/featureEntitlements";
+  const normalized: FeatureEntitlementConfig = {
+    ...normalizeFeatureEntitlementConfig(config),
+    version: (config.version || 1) + 1,
+    updatedAt: new Date().toISOString(),
+    updatedBy: clampStr(actor.email || actor.displayName, 200),
+  };
+  try {
+    await setDoc(doc(db, "systemConfig", "featureEntitlements"), normalized);
+    await logAdminAction({
+      actor,
+      actionType: "feature_config",
+      targetType: "system",
+      targetId: "featureEntitlements",
+      summary: `Cập nhật cấu hình tính năng Miễn phí / Đóng phí (v${normalized.version})`,
+    });
+    return normalized;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 

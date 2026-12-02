@@ -66,7 +66,10 @@ service cloud.firestore {
           'uid', 'displayName', 'personaMode', 'stars', 'xp', 'mentorXp',
           'streakDays', 'bestStreakDays', 'freezeTokens', 'todayStreakStatus',
           'strongTopics', 'themePreference', 'dailyMicroGoalCount', 'helpedCount',
-          'accountStatus', 'createdAt', 'updatedAt'
+          'accountStatus', 'accessStatus', 'planTier', 'identityStatus',
+          'registrationCompleted', 'registeredRole', 'schoolName', 'gradeOrSubject',
+          'identityNote', 'googleEmailVerified', 'registeredAt', 'approvedBy', 'approvedAt',
+          'createdAt', 'updatedAt'
         ])
         && data.uid == userId
         && isValidId(data.uid)
@@ -84,16 +87,31 @@ service cloud.firestore {
         && (!('dailyMicroGoalCount' in data) || (data.dailyMicroGoalCount is number && data.dailyMicroGoalCount >= 1 && data.dailyMicroGoalCount <= 50))
         && (!('helpedCount' in data) || (data.helpedCount is number && data.helpedCount >= 0 && data.helpedCount <= 100000))
         && (!('accountStatus' in data) || data.accountStatus in ['active', 'suspended'])
+        && (!('accessStatus' in data) || data.accessStatus in ['pending', 'approved', 'revoked'])
+        && (!('planTier' in data) || data.planTier in ['free', 'paid'])
+        && (!('identityStatus' in data) || data.identityStatus in ['unverified', 'pending_review', 'verified', 'rejected'])
+        && (!('registrationCompleted' in data) || data.registrationCompleted is bool)
+        && (!('registeredRole' in data) || data.registeredRole in ['student', 'teacher'])
+        && (!('schoolName' in data) || isValidString(data.schoolName, 0, 160))
+        && (!('gradeOrSubject' in data) || isValidString(data.gradeOrSubject, 0, 120))
+        && (!('identityNote' in data) || isValidString(data.identityNote, 0, 500))
+        && (!('googleEmailVerified' in data) || data.googleEmailVerified is bool)
+        && (!('registeredAt' in data) || data.registeredAt is timestamp)
+        && (!('approvedBy' in data) || isValidString(data.approvedBy, 0, 120))
+        && (!('approvedAt' in data) || data.approvedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidPrivateContact(data, userId) {
       return data.keys().hasAll(['uid', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'parentEmail', 'parentZalo', 'parentMessenger', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'verificationDetail', 'nationalOrTeacherCode', 'parentEmail', 'parentZalo', 'parentMessenger', 'updatedAt'])
         && data.uid == userId
         && isValidId(data.uid)
         && (!('email' in data) || isValidString(data.email, 0, 200))
+        && (!('phone' in data) || isValidString(data.phone, 0, 40))
+        && (!('verificationDetail' in data) || isValidString(data.verificationDetail, 0, 500))
+        && (!('nationalOrTeacherCode' in data) || isValidString(data.nationalOrTeacherCode, 0, 80))
         && (!('parentEmail' in data) || isValidString(data.parentEmail, 0, 200))
         && (!('parentZalo' in data) || isValidString(data.parentZalo, 0, 60))
         && (!('parentMessenger' in data) || isValidString(data.parentMessenger, 0, 120))
@@ -396,11 +414,21 @@ service cloud.firestore {
         && isValidId(data.actorId)
         && isValidString(data.actorName, 1, 120)
         && (!('actorEmail' in data) || isValidString(data.actorEmail, 0, 200))
-        && data.actionType in ['role_change', 'user_status', 'admin_grant', 'question_review', 'ticket_triage', 'report_export']
+        && data.actionType in ['role_change', 'user_status', 'admin_grant', 'question_review', 'ticket_triage', 'report_export', 'access_review', 'plan_tier_change', 'feature_config']
         && data.targetType in ['user', 'question', 'ticket', 'classroom', 'system']
         && isValidString(data.targetId, 1, 128)
         && isValidString(data.summary, 1, 500)
         && data.createdAt is timestamp;
+    }
+
+    function isValidFeatureConfig(data) {
+      return data.keys().hasAll(['version', 'updatedAt', 'teacher', 'student'])
+        && data.keys().hasOnly(['version', 'updatedAt', 'updatedBy', 'teacher', 'student'])
+        && data.version is number && data.version >= 1
+        && isValidString(data.updatedAt, 1, 80)
+        && (!('updatedBy' in data) || isValidString(data.updatedBy, 0, 200))
+        && data.teacher is map
+        && data.student is map;
     }
 
     // =========================================================================
@@ -439,6 +467,16 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /systemConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'featureEntitlements';
+      allow list: if false;
+      allow create, update: if isValidId(configId)
+        && configId == 'featureEntitlements'
+        && isAdmin()
+        && isValidFeatureConfig(incoming());
+      allow delete: if false;
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn();
       allow list: if isSignedIn() && (resource.data.personaMode in ['student', 'teacher', 'volunteer'] || isAdmin());
@@ -446,7 +484,16 @@ service cloud.firestore {
         && isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
-        && (!('accountStatus' in incoming()) || incoming().accountStatus == 'active')
+        && (
+          isAdmin() || (
+            (!('accountStatus' in incoming()) || incoming().accountStatus == 'active')
+            && (!('planTier' in incoming()) || incoming().planTier == 'free')
+            && (!('accessStatus' in incoming()) || incoming().accessStatus == 'pending')
+            && (!('identityStatus' in incoming()) || incoming().identityStatus in ['unverified', 'pending_review'])
+            && !('approvedBy' in incoming())
+            && !('approvedAt' in incoming())
+          )
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
@@ -463,8 +510,17 @@ service cloud.firestore {
               'displayName', 'personaMode', 'stars', 'xp', 'streakDays',
               'bestStreakDays', 'freezeTokens', 'todayStreakStatus',
               'strongTopics', 'themePreference', 'dailyMicroGoalCount',
-              'helpedCount', 'updatedAt'
-            ])
+              'helpedCount', 'registrationCompleted', 'registeredRole',
+              'schoolName', 'gradeOrSubject', 'identityNote',
+              'googleEmailVerified', 'registeredAt', 'accessStatus',
+              'identityStatus', 'updatedAt'
+            ]) &&
+            (!incoming().diff(existing()).affectedKeys().hasAny(['accessStatus']) ||
+              ((!('accessStatus' in existing()) || existing().accessStatus == 'pending') && incoming().accessStatus == 'pending')
+            ) &&
+            (!incoming().diff(existing()).affectedKeys().hasAny(['identityStatus']) ||
+              ((!('accessStatus' in existing()) || existing().accessStatus == 'pending') && incoming().identityStatus in ['unverified', 'pending_review'])
+            )
           )
         );
       allow delete: if isValidId(userId) && isAdmin();
@@ -483,7 +539,7 @@ service cloud.firestore {
           && isValidPrivateContact(incoming(), userId)
           && incoming().uid == existing().uid
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'parentEmail', 'parentZalo', 'parentMessenger', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'verificationDetail', 'nationalOrTeacherCode', 'parentEmail', 'parentZalo', 'parentMessenger', 'updatedAt']);
         allow delete: if isValidId(docId) && (isOwner(userId) || isAdmin());
       }
 

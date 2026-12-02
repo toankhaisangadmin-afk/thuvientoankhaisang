@@ -16,6 +16,9 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { signInWithPopup } from "firebase/auth";
+import { auth, googleProvider } from "../lib/firebase";
+import { isRootAdminEmail } from "../services/firestoreEcosystem";
 
 const LEGACY_ADMIN_SESSION_KEY = "tks_edge_admin_token";
 
@@ -31,15 +34,24 @@ export interface EdgeWarehouseItem {
 interface EdgeAdminWarehouseModalProps {
   open: boolean;
   onClose: () => void;
+  googleEmail?: string | null;
+  googleEmailVerified?: boolean;
+  isGoogleAdmin?: boolean;
 }
 
 export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = ({
   open,
   onClose,
+  googleEmail = null,
+  googleEmailVerified = false,
+  isGoogleAdmin = false,
 }) => {
   const [isUnlocked, setIsUnlocked] = useState<boolean>(false);
+  const [unlockedMethod, setUnlockedMethod] = useState<"google" | "token" | null>(null);
+  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null);
   const [tokenInput, setTokenInput] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
+  const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [items, setItems] = useState<EdgeWarehouseItem[]>([]);
@@ -68,6 +80,21 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
     );
   }, [items, searchQuery]);
 
+  const getBearerAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    try {
+      const user = auth.currentUser;
+      if (user) {
+        const idToken = await user.getIdToken();
+        if (idToken) {
+          return { Authorization: `Bearer ${idToken}` };
+        }
+      }
+    } catch {
+      // ignore token fetch failure; cookie fallback may still apply
+    }
+    return {};
+  }, []);
+
   const checkAdminSession = useCallback(async () => {
     try {
       sessionStorage.removeItem(LEGACY_ADMIN_SESSION_KEY);
@@ -75,16 +102,27 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       // ignore storage unavailability
     }
     try {
+      const authHeaders = await getBearerAuthHeaders();
       const res = await fetch("/api/auth/session", {
         credentials: "same-origin",
+        headers: authHeaders,
       });
       if (!res.ok) return;
-      const json = (await res.json()) as { authenticated?: boolean };
-      setIsUnlocked(Boolean(json.authenticated));
+      const json = (await res.json()) as {
+        authenticated?: boolean;
+        authMethod?: "google" | "token" | null;
+        googleAdminEmail?: string | null;
+      };
+      const serverUnlocked = Boolean(json.authenticated);
+      setIsUnlocked(serverUnlocked);
+      setUnlockedMethod(json.authMethod || (serverUnlocked ? "token" : null));
+      setVerifiedEmail(json.googleAdminEmail || null);
     } catch {
       setIsUnlocked(false);
+      setUnlockedMethod(null);
+      setVerifiedEmail(null);
     }
-  }, []);
+  }, [getBearerAuthHeaders]);
 
   const loadItems = useCallback(async () => {
     setLoadingItems(true);
@@ -108,7 +146,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       void checkAdminSession();
       void loadItems();
     }
-  }, [open, checkAdminSession, loadItems]);
+  }, [open, googleEmail, isGoogleAdmin, checkAdminSession, loadItems]);
 
   useEffect(() => {
     if (!open) return;
@@ -146,6 +184,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
         return;
       }
       setIsUnlocked(true);
+      setUnlockedMethod("token");
       setTokenInput("");
       setActionMsg(
         "Đã xác thực Quản trị. Đã mở khóa Thêm / Sửa / Xóa & Tải tệp đa phương tiện.",
@@ -154,6 +193,47 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       setAuthError("Không thể kết nối máy chủ xác thực.");
     } finally {
       setAuthLoading(false);
+    }
+  };
+
+  const handleGoogleAdminSignIn = async () => {
+    setGoogleAuthLoading(true);
+    setAuthError(null);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (!cred.user.emailVerified) {
+        setAuthError(
+          "Tài khoản Gmail chưa được Google xác minh (emailVerified). Vui lòng xác minh email Google.",
+        );
+        return;
+      }
+      const idToken = await cred.user.getIdToken(true);
+      const res = await fetch("/api/auth/session", {
+        credentials: "same-origin",
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        authenticated?: boolean;
+        googleAdminEmail?: string | null;
+      };
+      if (!json.authenticated) {
+        setAuthError(
+          `Gmail ${cred.user.email} chưa được cấp quyền Quản trị viên (Admin) trên hệ thống.`,
+        );
+        return;
+      }
+      setIsUnlocked(true);
+      setUnlockedMethod("google");
+      setVerifiedEmail(json.googleAdminEmail || cred.user.email || null);
+      setActionMsg(
+        `Đã xác thực Google Auth thành công (${json.googleAdminEmail || cred.user.email}). Đã mở khóa Kho học liệu & Đa phương tiện.`,
+      );
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : "Đăng nhập Gmail Quản trị chưa thành công.",
+      );
+    } finally {
+      setGoogleAuthLoading(false);
     }
   };
 
@@ -167,6 +247,8 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       // ignore network errors on logout
     }
     setIsUnlocked(false);
+    setUnlockedMethod(null);
+    setVerifiedEmail(null);
     setEditingId(null);
     setActionMsg("Đã khóa quyền Quản trị.");
   };
@@ -178,9 +260,11 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
     try {
       const formData = new FormData();
       formData.append("file", file);
+      const authHeaders = await getBearerAuthHeaders();
       const res = await fetch("/api/upload", {
         method: "POST",
         credentials: "same-origin",
+        headers: authHeaders,
         body: formData,
       });
       const json = (await res.json()) as { success?: boolean; url?: string; error?: string };
@@ -215,11 +299,13 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
     try {
       const isEdit = editingId !== null;
       const endpoint = isEdit ? `/api/items?id=${editingId}` : "/api/items";
+      const authHeaders = await getBearerAuthHeaders();
       const res = await fetch(endpoint, {
         method: isEdit ? "PUT" : "POST",
         credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
+          ...authHeaders,
         },
         body: JSON.stringify({
           title: title.trim(),
@@ -255,9 +341,11 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
     if (!isUnlocked) return;
     setActionMsg(null);
     try {
+      const authHeaders = await getBearerAuthHeaders();
       const res = await fetch(`/api/items?id=${id}`, {
         method: "DELETE",
         credentials: "same-origin",
+        headers: authHeaders,
       });
       const json = (await res.json()) as { success?: boolean; error?: string };
       if (!res.ok || !json.success) {
@@ -303,8 +391,10 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {isUnlocked
-                  ? "Đã mở khóa quyền Thêm / Sửa / Xóa học liệu & Tải tệp đa phương tiện"
-                  : "Xác thực quyền Quản trị để mở khóa thao tác cập nhật kho"}
+                  ? unlockedMethod === "google" && verifiedEmail
+                    ? `Đã xác thực Google Auth (${verifiedEmail}) · Quyền Thêm / Sửa / Xóa & Tải tệp`
+                    : "Đã mở khóa quyền Thêm / Sửa / Xóa học liệu & Tải tệp đa phương tiện"
+                  : "Đăng nhập Gmail Quản trị (Google Auth Verification) hoặc nhập Mã xác thực Quản trị"}
               </p>
             </div>
           </div>
@@ -334,37 +424,70 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
         <div className="space-y-5 p-6 text-xs">
           {/* Auth Box when locked */}
           {!isUnlocked ? (
-            <form
-              onSubmit={handleVerifyAdmin}
-              className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-3"
-            >
-              <div className="flex items-center gap-2 font-extrabold text-slate-900 dark:text-slate-100">
-                <KeyRound className="h-4 w-4 text-blue-600" />
-                <span>Đăng nhập Quản trị bằng Mã xác thực</span>
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="password"
-                  value={tokenInput}
-                  onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder="Nhập mã xác thực Quản trị..."
-                  className="flex-1 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs font-mono text-slate-900 dark:text-slate-100"
-                />
+            <div className="space-y-3">
+              {/* Primary: Google Auth Verification */}
+              <div className="rounded-2xl border border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/30 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 font-extrabold text-slate-900 dark:text-slate-100">
+                    <ShieldCheck className="h-4 w-4 text-blue-700 dark:text-blue-400" />
+                    <span>Đăng nhập bằng Gmail Quản trị (Google Auth Verification)</span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    {googleEmail && googleEmailVerified
+                      ? isRootAdminEmail(googleEmail) || isGoogleAdmin
+                        ? `Tài khoản ${googleEmail} đã xác minh Google Auth. Bấm kiểm tra để mở khóa.`
+                        : `Đang đăng nhập ${googleEmail} (chưa có quyền Quản trị kho).`
+                      : "Xác thực trực tiếp bằng Gmail Quản trị đã được cấp phép (toankhaisang@gmail.com / toankhaisangadmin@gmail.com)."}
+                  </p>
+                </div>
                 <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 font-extrabold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+                  type="button"
+                  disabled={googleAuthLoading}
+                  onClick={() => void handleGoogleAdminSignIn()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
                 >
                   <ShieldCheck className="h-4 w-4" />
-                  <span>{authLoading ? "Đang kiểm tra..." : "Xác thực & Mở khóa"}</span>
+                  <span>
+                    {googleAuthLoading
+                      ? "Đang xác thực..."
+                      : "Xác thực Gmail Quản trị"}
+                  </span>
                 </button>
               </div>
-              {authError && (
-                <div className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 font-bold text-red-700 dark:text-red-300">
-                  {authError}
+
+              {/* Secondary: Admin Token Fallback */}
+              <form
+                onSubmit={handleVerifyAdmin}
+                className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-3"
+              >
+                <div className="flex items-center gap-2 font-extrabold text-slate-900 dark:text-slate-100">
+                  <KeyRound className="h-4 w-4 text-slate-600 dark:text-slate-400" />
+                  <span>Hoặc mở khóa bằng Mã xác thực Quản trị (Token)</span>
                 </div>
-              )}
-            </form>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="password"
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value)}
+                    placeholder="Nhập mã xác thực Quản trị..."
+                    className="flex-1 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="submit"
+                    disabled={authLoading}
+                    className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-4 py-2 font-extrabold text-slate-800 dark:text-slate-100 hover:bg-slate-100 disabled:opacity-60 cursor-pointer"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>{authLoading ? "Đang kiểm tra..." : "Mở bằng Token"}</span>
+                  </button>
+                </div>
+                {authError && (
+                  <div className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 font-bold text-red-700 dark:text-red-300">
+                    {authError}
+                  </div>
+                )}
+              </form>
+            </div>
           ) : (
             /* Add / Edit + Media Upload Form when unlocked */
             <form

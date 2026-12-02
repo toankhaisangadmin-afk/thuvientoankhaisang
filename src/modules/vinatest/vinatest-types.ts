@@ -299,6 +299,14 @@ export type TargetStudentGroup = "Chính khóa" | "Bù lỗ hổng" | "Bứt ph�
 export type AssignmentGradingMode = "auto_only" | "hybrid_ai_teacher" | "teacher_official";
 export type QuestionApprovalStatus = "draft" | "approved";
 
+export type MemberAccessStatus = "pending" | "approved" | "revoked";
+export type MemberPlanTier = "free" | "paid";
+export type IdentityVerificationStatus =
+  | "unverified"
+  | "pending_review"
+  | "verified"
+  | "rejected";
+
 export interface UserProfileDoc {
   uid: string;
   displayName: string;
@@ -315,6 +323,18 @@ export interface UserProfileDoc {
   dailyMicroGoalCount?: number;
   helpedCount?: number;
   accountStatus?: "active" | "suspended";
+  accessStatus?: MemberAccessStatus;
+  planTier?: MemberPlanTier;
+  identityStatus?: IdentityVerificationStatus;
+  registrationCompleted?: boolean;
+  registeredRole?: "student" | "teacher";
+  schoolName?: string;
+  gradeOrSubject?: string;
+  identityNote?: string;
+  googleEmailVerified?: boolean;
+  registeredAt?: unknown;
+  approvedBy?: string;
+  approvedAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -322,6 +342,9 @@ export interface UserProfileDoc {
 export interface UserPrivateContactDoc {
   uid: string;
   email?: string;
+  phone?: string;
+  verificationDetail?: string;
+  nationalOrTeacherCode?: string;
   parentEmail?: string;
   parentZalo?: string;
   parentMessenger?: string;
@@ -512,7 +535,10 @@ export type AdminAuditActionType =
   | "admin_grant"
   | "question_review"
   | "ticket_triage"
-  | "report_export";
+  | "report_export"
+  | "access_review"
+  | "plan_tier_change"
+  | "feature_config";
 
 export interface AdminRecordDoc {
   uid: string;

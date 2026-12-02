@@ -27,6 +27,12 @@ import type {
   LibraryQueryFilters,
   LibraryStatsSummary,
 } from "../core/library-schema";
+import type {
+  FeatureEntitlementConfig,
+  IdentityVerificationStatus,
+  MemberAccessStatus,
+  MemberPlanTier,
+} from "../core/feature-entitlements";
 
 const WORKER_BASE = (
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env
@@ -765,5 +771,97 @@ export async function gradePracticeExamWithAiEdge(
     questionHighlights: Array.isArray(data.questionHighlights) ? data.questionHighlights : [],
   };
 }
+
+export async function fetchFeatureEntitlementConfigEdge(): Promise<FeatureEntitlementConfig | null> {
+  try {
+    const res = await fetch(apiUrl("/api/cf/feature-config"), {
+      credentials: "same-origin",
+      headers: await authHeaders(false),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { config?: FeatureEntitlementConfig };
+    return data.config || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveFeatureEntitlementConfigEdge(
+  config: FeatureEntitlementConfig,
+): Promise<FeatureEntitlementConfig | null> {
+  try {
+    const res = await fetch(apiUrl("/api/cf/admin/feature-config"), {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: await authHeaders(),
+      body: JSON.stringify(config),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      config?: FeatureEntitlementConfig;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || "Không thể đồng bộ cấu hình lên Cloudflare Edge.");
+    }
+    return data.config || config;
+  } catch {
+    return null;
+  }
+}
+
+export async function registerMemberProfileEdge(input: {
+  displayName: string;
+  role: "student" | "teacher";
+  schoolName: string;
+  gradeOrSubject: string;
+  phone: string;
+  nationalOrTeacherCode: string;
+  verificationDetail: string;
+  turnstileToken?: string;
+}): Promise<{ ok: boolean; accessStatus?: MemberAccessStatus; planTier?: MemberPlanTier }> {
+  const res = await fetch(apiUrl("/api/cf/member/register"), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: await authHeaders(),
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    accessStatus?: MemberAccessStatus;
+    planTier?: MemberPlanTier;
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || "Không thể đồng bộ hồ sơ đăng ký lên máy chủ Edge.");
+  }
+  return {
+    ok: true,
+    accessStatus: data.accessStatus,
+    planTier: data.planTier,
+  };
+}
+
+export async function adminReviewMemberAccessEdge(input: {
+  targetUid: string;
+  targetName?: string;
+  targetEmail?: string;
+  accessStatus?: MemberAccessStatus;
+  planTier?: MemberPlanTier;
+  identityStatus?: IdentityVerificationStatus;
+  personaMode?: "student" | "teacher" | "volunteer";
+}): Promise<boolean> {
+  try {
+    const res = await fetch(apiUrl("/api/cf/admin/member-access"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: await authHeaders(),
+      body: JSON.stringify(input),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 
 

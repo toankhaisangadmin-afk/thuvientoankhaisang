@@ -27,6 +27,18 @@ CREATE TABLE IF NOT EXISTS users (
   persona_mode TEXT NOT NULL DEFAULT 'student' CHECK (persona_mode IN ('student', 'teacher', 'volunteer', 'parent')),
   is_admin INTEGER NOT NULL DEFAULT 0,
   account_status TEXT NOT NULL DEFAULT 'active' CHECK (account_status IN ('active', 'suspended')),
+  access_status TEXT NOT NULL DEFAULT 'pending' CHECK (access_status IN ('pending', 'approved', 'revoked')),
+  plan_tier TEXT NOT NULL DEFAULT 'free' CHECK (plan_tier IN ('free', 'paid')),
+  identity_status TEXT NOT NULL DEFAULT 'unverified' CHECK (identity_status IN ('unverified', 'pending_review', 'verified', 'rejected')),
+  registered_role TEXT CHECK (registered_role IN ('student', 'teacher')),
+  school_name TEXT DEFAULT '',
+  grade_or_subject TEXT DEFAULT '',
+  phone TEXT DEFAULT '',
+  verification_detail TEXT DEFAULT '',
+  email_verified INTEGER NOT NULL DEFAULT 0,
+  registration_completed INTEGER NOT NULL DEFAULT 0,
+  approved_by TEXT,
+  approved_at TEXT,
   stars INTEGER NOT NULL DEFAULT 0,
   xp INTEGER NOT NULL DEFAULT 0,
   mentor_xp INTEGER NOT NULL DEFAULT 0,
@@ -472,4 +484,12 @@ CREATE TABLE IF NOT EXISTS items (
   image_url TEXT,
   status TEXT DEFAULT 'active',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 17. Global System Settings (Feature Entitlements Free/Paid Config)
+CREATE TABLE IF NOT EXISTS system_settings (
+  setting_key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );

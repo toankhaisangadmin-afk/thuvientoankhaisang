@@ -22,6 +22,14 @@ import {
   validateAiPracticeGradeResult,
   wrapUntrustedBlock,
 } from "./core/ai-security";
+import {
+  DEFAULT_FEATURE_ENTITLEMENTS,
+  evaluateFeatureAccess,
+  getFeatureTierFromConfig,
+  normalizeFeatureEntitlementConfig,
+  type FeatureEntitlementConfig,
+  type FeatureKey,
+} from "./core/feature-entitlements";
 
 // =============================================================================
 // 1. CLOUDFLARE EDGE BINDING TYPES (Self-contained, zero external type deps)
@@ -459,6 +467,138 @@ async function isAdminAuthorized(env: Env, authCtx: AuthContext): Promise<boolea
   return Boolean(row?.is_admin === 1);
 }
 
+let memberSchemaMigrated = false;
+
+async function ensureMemberGovernanceSchema(db: D1Database): Promise<void> {
+  if (memberSchemaMigrated) return;
+  try {
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS system_settings (
+          setting_key TEXT PRIMARY KEY,
+          value_json TEXT NOT NULL,
+          updated_by TEXT,
+          updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        )`,
+      )
+      .run();
+
+    const alterCols = [
+      "ALTER TABLE users ADD COLUMN access_status TEXT NOT NULL DEFAULT 'pending'",
+      "ALTER TABLE users ADD COLUMN plan_tier TEXT NOT NULL DEFAULT 'free'",
+      "ALTER TABLE users ADD COLUMN identity_status TEXT NOT NULL DEFAULT 'unverified'",
+      "ALTER TABLE users ADD COLUMN registered_role TEXT",
+      "ALTER TABLE users ADD COLUMN school_name TEXT DEFAULT ''",
+      "ALTER TABLE users ADD COLUMN grade_or_subject TEXT DEFAULT ''",
+      "ALTER TABLE users ADD COLUMN phone TEXT DEFAULT ''",
+      "ALTER TABLE users ADD COLUMN verification_detail TEXT DEFAULT ''",
+      "ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE users ADD COLUMN registration_completed INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE users ADD COLUMN approved_by TEXT",
+      "ALTER TABLE users ADD COLUMN approved_at TEXT",
+    ];
+    for (const stmt of alterCols) {
+      await db.prepare(stmt).run().catch(() => undefined);
+    }
+    memberSchemaMigrated = true;
+  } catch {
+    // Non-fatal if schema already matches
+  }
+}
+
+const FEATURE_CONFIG_KV_KEY = "config:feature_entitlements_v1";
+
+async function loadFeatureConfigWorker(env: Env): Promise<FeatureEntitlementConfig> {
+  try {
+    const cached = await env.KV.get<FeatureEntitlementConfig>(FEATURE_CONFIG_KV_KEY, "json");
+    if (cached && cached.teacher && cached.student) {
+      return normalizeFeatureEntitlementConfig(cached);
+    }
+  } catch {
+    // KV miss
+  }
+  try {
+    await ensureMemberGovernanceSchema(env.DB);
+    const row = await env.DB.prepare(
+      "SELECT value_json FROM system_settings WHERE setting_key = 'feature_entitlements'",
+    ).first<{ value_json: string }>();
+    if (row?.value_json) {
+      const parsed = normalizeFeatureEntitlementConfig(safeJsonParse(row.value_json, null));
+      await env.KV.put(FEATURE_CONFIG_KV_KEY, JSON.stringify(parsed), {
+        expirationTtl: 300,
+      }).catch(() => undefined);
+      return parsed;
+    }
+  } catch {
+    // Fallback to default matrix
+  }
+  return DEFAULT_FEATURE_ENTITLEMENTS;
+}
+
+async function enforceWorkerFeatureAccess(
+  featureKey: FeatureKey,
+  env: Env,
+  authCtx: AuthContext,
+  cors: Record<string, string>,
+): Promise<Response | null> {
+  if (authCtx.isAdminToken) return null;
+  const user = authCtx.firebaseUser;
+  if (user && user.emailVerified && isRootAdminEmail(user.email)) return null;
+
+  const config = await loadFeatureConfigWorker(env);
+  const tierRequired = getFeatureTierFromConfig(featureKey, config);
+  if (tierRequired === "disabled") {
+    return jsonResponse(
+      { error: "Tính năng này hiện đang được Quản trị viên tạm đóng.", code: "feature_disabled" },
+      403,
+      cors,
+    );
+  }
+
+  if (!user) return null;
+
+  await ensureMemberGovernanceSchema(env.DB);
+  const row = await env.DB.prepare(
+    "SELECT is_admin, persona_mode, account_status, access_status, plan_tier FROM users WHERE uid = ?",
+  )
+    .bind(user.uid)
+    .first<{
+      is_admin: number;
+      persona_mode: "student" | "teacher" | "volunteer";
+      account_status: "active" | "suspended";
+      access_status: "pending" | "approved" | "revoked" | null;
+      plan_tier: "free" | "paid" | null;
+    }>();
+
+  if (row?.is_admin === 1) return null;
+  if (!row) return null;
+
+  const evalRes = evaluateFeatureAccess({
+    featureKey,
+    profile: {
+      personaMode: row.persona_mode || "student",
+      accountStatus: row.account_status || "active",
+      accessStatus: row.access_status || "pending",
+      planTier: row.plan_tier || "free",
+    },
+    isAdmin: false,
+    config,
+  });
+
+  if (!evalRes.allowed) {
+    return jsonResponse(
+      {
+        error: evalRes.reason || "Tài khoản chưa được cấp quyền sử dụng tính năng này.",
+        code: evalRes.code,
+        requiredTier: evalRes.tierRequired,
+      },
+      403,
+      cors,
+    );
+  }
+  return null;
+}
+
 /**
  * Central middleware protecting all mutating routes (POST, PUT, DELETE, /api/upload).
  * Enforces Authorization: Bearer <ADMIN_TOKEN> or valid HttpOnly admin cookie for strict admin/upload endpoints
@@ -485,22 +625,15 @@ function requireMutationAuth(
     return null;
   }
 
-  // Strict ADMIN_TOKEN / Admin Cookie enforcement for R2 file upload/delete and D1 /api/items CRUD
+  // Strict Admin authorization (ADMIN_TOKEN / Cookie OR Verified Google Admin) for R2 upload/delete and D1 /api/items CRUD
   if (
     pathname === "/api/upload" ||
     pathname.startsWith("/api/files/") ||
     pathname === "/api/items"
   ) {
-    if (!env.ADMIN_TOKEN) {
+    if (!authCtx.isAdminToken && !authCtx.firebaseUser) {
       return jsonResponse(
-        { success: false, error: "Tính năng quản trị hệ thống chưa được kích hoạt." },
-        503,
-        cors,
-      );
-    }
-    if (!authCtx.isAdminToken) {
-      return jsonResponse(
-        { success: false, error: "Unauthorized: Yêu cầu quyền Quản trị hợp lệ." },
+        { success: false, error: "Unauthorized: Yêu cầu đăng nhập Gmail Quản trị hoặc Mã xác thực hợp lệ." },
         401,
         cors,
       );
@@ -1113,6 +1246,14 @@ export default {
       return jsonResponse({ ok: true, resource, cached: false }, 200, cors);
     }
 
+    // Public Feature Entitlement Config Read (Free vs Paid matrix for Teacher & Student)
+    if (request.method === "GET" && pathname === "/api/cf/feature-config") {
+      const config = await loadFeatureConfigWorker(env);
+      return jsonResponse({ ok: true, config }, 200, cors, {
+        "Cache-Control": "public, max-age=30, stale-while-revalidate=60",
+      });
+    }
+
     // -------------------------------------------------------------------------
     // B. AUTHENTICATION & MUTATION SECURITY MIDDLEWARE
     // -------------------------------------------------------------------------
@@ -1146,10 +1287,15 @@ export default {
     // -------------------------------------------------------------------------
 
     if (request.method === "GET" && pathname === "/api/auth/session") {
+      const googleAdminOk = Boolean(
+        authCtx.firebaseUser?.emailVerified && (await isAdminAuthorized(env, authCtx)),
+      );
       return jsonResponse(
         {
-          authenticated: authCtx.isAdminToken,
-          configured: Boolean((env.ADMIN_TOKEN || "").trim()),
+          authenticated: authCtx.isAdminToken || googleAdminOk,
+          configured: Boolean((env.ADMIN_TOKEN || "").trim()) || true,
+          authMethod: authCtx.isAdminToken ? "token" : googleAdminOk ? "google" : null,
+          googleAdminEmail: googleAdminOk ? authCtx.firebaseUser?.email || null : null,
         },
         200,
         cors,
@@ -1199,6 +1345,9 @@ export default {
     }
 
     if (pathname === "/api/items" && request.method === "POST") {
+      if (!(await isAdminAuthorized(env, authCtx))) {
+        return jsonResponse({ success: false, error: "Chỉ Quản trị viên đã xác thực mới có quyền thêm học liệu." }, 403, cors);
+      }
       const body = (await request.json()) as {
         title?: string;
         description?: string;
@@ -1222,6 +1371,9 @@ export default {
     }
 
     if (pathname === "/api/items" && request.method === "PUT") {
+      if (!(await isAdminAuthorized(env, authCtx))) {
+        return jsonResponse({ success: false, error: "Chỉ Quản trị viên đã xác thực mới có quyền sửa học liệu." }, 403, cors);
+      }
       const id = url.searchParams.get("id");
       const body = (await request.json()) as {
         title?: string;
@@ -1242,6 +1394,9 @@ export default {
     }
 
     if (pathname === "/api/items" && request.method === "DELETE") {
+      if (!(await isAdminAuthorized(env, authCtx))) {
+        return jsonResponse({ success: false, error: "Chỉ Quản trị viên đã xác thực mới có quyền xóa học liệu." }, 403, cors);
+      }
       const id = url.searchParams.get("id");
       if (!id) return jsonResponse({ error: "Thiếu id" }, 400, cors);
 
@@ -1255,6 +1410,9 @@ export default {
     // -------------------------------------------------------------------------
 
     if (request.method === "POST" && pathname === "/api/upload") {
+      if (!(await isAdminAuthorized(env, authCtx))) {
+        return jsonResponse({ success: false, error: "Chỉ Quản trị viên đã xác thực mới có quyền tải tệp lên kho." }, 403, cors);
+      }
       let formData: FormData;
       try {
         formData = await request.formData();
@@ -1328,6 +1486,9 @@ export default {
     }
 
     if (request.method === "DELETE" && pathname.startsWith("/api/files/")) {
+      if (!(await isAdminAuthorized(env, authCtx))) {
+        return jsonResponse({ error: "Chỉ Quản trị viên đã xác thực mới có quyền xóa tệp." }, 403, cors);
+      }
       const objectKey = decodeURIComponent(pathname.slice("/api/files/".length)).replace(/^\/+/, "");
       if (!objectKey || objectKey.includes("..")) {
         return jsonResponse({ error: "Invalid object key" }, 400, cors);
@@ -1592,6 +1753,246 @@ export default {
         200,
         cors,
       );
+    }
+
+    // -------------------------------------------------------------------------
+    // E2. MEMBER REGISTRATION, IDENTITY VERIFICATION & FREE/PAID FEATURE CONFIG
+    // -------------------------------------------------------------------------
+
+    if (request.method === "PUT" && pathname === "/api/cf/admin/feature-config") {
+      if (!(await isAdminAuthorized(env, authCtx))) {
+        return jsonResponse({ error: "Chỉ Quản trị viên mới có quyền cấu hình gói tính năng." }, 403, cors);
+      }
+      await ensureMemberGovernanceSchema(env.DB);
+      const rawBody = await request.json().catch(() => ({}));
+      const prev = await loadFeatureConfigWorker(env);
+      const normalized = normalizeFeatureEntitlementConfig(rawBody);
+      normalized.version = (prev.version || 1) + 1;
+      normalized.updatedAt = new Date().toISOString();
+      normalized.updatedBy = user?.email || user?.name || "Admin";
+
+      await env.DB.prepare(
+        `INSERT INTO system_settings (setting_key, value_json, updated_by, updated_at)
+         VALUES ('feature_entitlements', ?, ?, ?)
+         ON CONFLICT(setting_key) DO UPDATE SET
+           value_json = excluded.value_json,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`,
+      )
+        .bind(JSON.stringify(normalized), normalized.updatedBy, normalized.updatedAt)
+        .run();
+
+      invalidateKvKeys(ctx, env.KV, [FEATURE_CONFIG_KV_KEY]);
+      return jsonResponse({ ok: true, config: normalized }, 200, cors);
+    }
+
+    if (request.method === "GET" && pathname === "/api/cf/member/me") {
+      if (!user) return jsonResponse({ error: "Yêu cầu đăng nhập." }, 401, cors);
+      await ensureMemberGovernanceSchema(env.DB);
+      const row = await env.DB.prepare(
+        "SELECT uid, email, display_name, persona_mode, is_admin, account_status, access_status, plan_tier, identity_status, registered_role, school_name, grade_or_subject, registration_completed FROM users WHERE uid = ?",
+      )
+        .bind(user.uid)
+        .first<Record<string, unknown>>();
+      return jsonResponse({ ok: true, member: row || null }, 200, cors);
+    }
+
+    if (request.method === "POST" && pathname === "/api/cf/member/register") {
+      if (!user) return jsonResponse({ error: "Yêu cầu đăng nhập Google." }, 401, cors);
+      if (!user.emailVerified) {
+        return jsonResponse(
+          { error: "Tài khoản Google chưa xác minh email (emailVerified)." },
+          403,
+          cors,
+        );
+      }
+      const body = (await request.json().catch(() => ({}))) as {
+        displayName?: string;
+        role?: string;
+        schoolName?: string;
+        gradeOrSubject?: string;
+        phone?: string;
+        nationalOrTeacherCode?: string;
+        verificationDetail?: string;
+        turnstileToken?: string;
+      };
+      const turnstileOk = await verifyTurnstileIfConfigured(
+        body.turnstileToken,
+        request.headers.get("CF-Connecting-IP"),
+        env,
+      );
+      if (!turnstileOk) {
+        return jsonResponse(
+          { error: "Xác thực chống bot Turnstile chưa đạt. Vui lòng thử lại." },
+          403,
+          cors,
+        );
+      }
+
+      await ensureMemberGovernanceSchema(env.DB);
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO tenants (id, slug, name, org_type, active_stages)
+         VALUES ('tks-national', 'toankhaisang-hub', 'Hệ sinh thái Toán Khai Sáng Toàn quốc', 'national_hub', '["preschool","primary","middle","high"]')`,
+      ).run();
+
+      const existing = await env.DB.prepare(
+        "SELECT access_status, plan_tier, identity_status FROM users WHERE uid = ?",
+      )
+        .bind(user.uid)
+        .first<{ access_status?: string; plan_tier?: string; identity_status?: string }>();
+
+      if (existing?.access_status === "revoked") {
+        return jsonResponse(
+          { error: "Tài khoản này đã bị Quản trị viên thu hồi quyền truy cập." },
+          403,
+          cors,
+        );
+      }
+
+      const role = body.role === "teacher" ? "teacher" : "student";
+      const rootAdmin = isRootAdminEmail(user.email);
+      const nextAccess = rootAdmin
+        ? "approved"
+        : existing?.access_status === "approved"
+          ? "approved"
+          : "pending";
+      const nextPlan = rootAdmin
+        ? "paid"
+        : existing?.plan_tier === "paid"
+          ? "paid"
+          : "free";
+      const nextIdentity = rootAdmin
+        ? "verified"
+        : existing?.identity_status === "verified"
+          ? "verified"
+          : "pending_review";
+      const now = new Date().toISOString();
+
+      await env.DB.prepare(
+        `INSERT INTO users (
+          uid, tenant_id, email, display_name, persona_mode, is_admin, account_status,
+          access_status, plan_tier, identity_status, registered_role, school_name,
+          grade_or_subject, phone, verification_detail, email_verified, registration_completed, updated_at
+        ) VALUES (?, 'tks-national', ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?)
+        ON CONFLICT(uid) DO UPDATE SET
+          email = excluded.email,
+          display_name = excluded.display_name,
+          persona_mode = excluded.persona_mode,
+          registered_role = excluded.registered_role,
+          school_name = excluded.school_name,
+          grade_or_subject = excluded.grade_or_subject,
+          phone = excluded.phone,
+          verification_detail = excluded.verification_detail,
+          email_verified = 1,
+          registration_completed = 1,
+          access_status = CASE WHEN users.access_status = 'approved' THEN 'approved' ELSE excluded.access_status END,
+          identity_status = CASE WHEN users.identity_status = 'verified' THEN 'verified' ELSE excluded.identity_status END,
+          updated_at = excluded.updated_at`,
+      )
+        .bind(
+          user.uid,
+          user.email,
+          sanitizePromptText(body.displayName || user.name, 120) || user.name,
+          role,
+          rootAdmin ? 1 : 0,
+          nextAccess,
+          nextPlan,
+          nextIdentity,
+          role,
+          sanitizePromptText(body.schoolName, 160),
+          sanitizePromptText(body.gradeOrSubject, 120),
+          sanitizePromptText(body.phone, 40),
+          sanitizePromptText(
+            `${body.nationalOrTeacherCode ? `[Mã ${body.nationalOrTeacherCode}] ` : ""}${body.verificationDetail || ""}`,
+            500,
+          ),
+          now,
+        )
+        .run();
+
+      return jsonResponse(
+        { ok: true, accessStatus: nextAccess, planTier: nextPlan, identityStatus: nextIdentity },
+        200,
+        cors,
+      );
+    }
+
+    if (request.method === "POST" && pathname === "/api/cf/admin/member-access") {
+      if (!(await isAdminAuthorized(env, authCtx))) {
+        return jsonResponse({ error: "Chỉ Quản trị viên mới có quyền cấp/huỷ truy cập." }, 403, cors);
+      }
+      await ensureMemberGovernanceSchema(env.DB);
+      const body = (await request.json().catch(() => ({}))) as {
+        targetUid?: string;
+        targetName?: string;
+        targetEmail?: string;
+        accessStatus?: "pending" | "approved" | "revoked";
+        planTier?: "free" | "paid";
+        identityStatus?: "unverified" | "pending_review" | "verified" | "rejected";
+        personaMode?: "student" | "teacher" | "volunteer";
+      };
+      const targetUid = String(body.targetUid || "").trim();
+      if (!targetUid) {
+        return jsonResponse({ error: "Thiếu targetUid." }, 400, cors);
+      }
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO tenants (id, slug, name, org_type, active_stages)
+         VALUES ('tks-national', 'toankhaisang-hub', 'Hệ sinh thái Toán Khai Sáng Toàn quốc', 'national_hub', '["preschool","primary","middle","high"]')`,
+      ).run();
+
+      const now = new Date().toISOString();
+      const approver = user?.email || user?.name || "Admin";
+      const existing = await env.DB.prepare("SELECT uid FROM users WHERE uid = ?")
+        .bind(targetUid)
+        .first<{ uid: string }>();
+
+      if (!existing) {
+        await env.DB.prepare(
+          `INSERT INTO users (uid, tenant_id, email, display_name, persona_mode, access_status, plan_tier, identity_status, approved_by, approved_at, updated_at)
+           VALUES (?, 'tks-national', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+          .bind(
+            targetUid,
+            String(body.targetEmail || `${targetUid}@toankhaisang.app`).slice(0, 200),
+            String(body.targetName || "Thành viên Khai Sáng").slice(0, 120),
+            body.personaMode || "student",
+            body.accessStatus || "approved",
+            body.planTier || "free",
+            body.identityStatus || "verified",
+            approver,
+            body.accessStatus === "approved" ? now : null,
+            now,
+          )
+          .run();
+      } else {
+        const sets: string[] = ["updated_at = ?"];
+        const vals: unknown[] = [now];
+        if (body.accessStatus) {
+          sets.push("access_status = ?");
+          vals.push(body.accessStatus);
+          if (body.accessStatus === "approved") {
+            sets.push("approved_by = ?", "approved_at = ?");
+            vals.push(approver, now);
+          }
+        }
+        if (body.planTier) {
+          sets.push("plan_tier = ?");
+          vals.push(body.planTier);
+        }
+        if (body.identityStatus) {
+          sets.push("identity_status = ?");
+          vals.push(body.identityStatus);
+        }
+        if (body.personaMode) {
+          sets.push("persona_mode = ?");
+          vals.push(body.personaMode);
+        }
+        vals.push(targetUid);
+        await env.DB.prepare(`UPDATE users SET ${sets.join(", ")} WHERE uid = ?`)
+          .bind(...vals)
+          .run();
+      }
+      return jsonResponse({ ok: true }, 200, cors);
     }
 
     // -------------------------------------------------------------------------
@@ -1875,6 +2276,8 @@ export default {
     // -------------------------------------------------------------------------
 
     if (request.method === "POST" && pathname === "/api/ai-tutor") {
+      const gateBlock = await enforceWorkerFeatureAccess("student_ai_socratic_tutor", env, authCtx, cors);
+      if (gateBlock) return gateBlock;
       const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
       if (!checkRateLimit(`ai-tutor:${rateKey}`, 25)) {
         return jsonResponse({ error: "Vượt giới hạn tốc độ hỏi Gia sư AI trong phút." }, 429, cors);
@@ -2003,6 +2406,8 @@ ${AI_GUARDRAIL_SYSTEM_RULE}`;
     }
 
     if (request.method === "POST" && pathname === "/api/ai-remix-question") {
+      const gateBlock = await enforceWorkerFeatureAccess("teacher_ai_remix", env, authCtx, cors);
+      if (gateBlock) return gateBlock;
       const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
       if (!checkRateLimit(`ai-remix:${rateKey}`, 15)) {
         return jsonResponse({ error: "Vượt giới hạn tốc độ biên soạn AI trong phút." }, 429, cors);
@@ -2083,6 +2488,8 @@ Trả về JSON đúng cấu trúc:
     }
 
     if (request.method === "POST" && pathname === "/api/ai-grade-submission") {
+      const gateBlock = await enforceWorkerFeatureAccess("teacher_ai_grading", env, authCtx, cors);
+      if (gateBlock) return gateBlock;
       const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
       if (!checkRateLimit(`ai-grade:${rateKey}`, 20)) {
         return jsonResponse({ error: "Vượt giới hạn tốc độ chấm bài AI trong phút." }, 429, cors);
@@ -2151,6 +2558,8 @@ Trả về JSON: { "aiScore10": number, "feedbackMarkdown": string }`;
     }
 
     if (request.method === "POST" && pathname === "/api/ai-grade-practice") {
+      const gateBlock = await enforceWorkerFeatureAccess("student_ai_dual_grade", env, authCtx, cors);
+      if (gateBlock) return gateBlock;
       const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
       if (!checkRateLimit(`ai-practice-grade:${rateKey}`, 20)) {
         return jsonResponse({ error: "Vượt giới hạn tốc độ chấm bài AI trong phút." }, 429, cors);
@@ -2339,6 +2748,8 @@ Dùng LaTeX $...$ nếu có công thức toán.`;
     }
 
     if (request.method === "POST" && pathname === "/api/ai-lesson-plan") {
+      const gateBlock = await enforceWorkerFeatureAccess("teacher_ai_lesson_5512", env, authCtx, cors);
+      if (gateBlock) return gateBlock;
       const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
       if (!checkRateLimit(`ai-lesson:${rateKey}`, 10)) {
         return jsonResponse({ error: "Vượt giới hạn tốc độ soạn giáo án AI trong phút." }, 429, cors);
@@ -2443,6 +2854,8 @@ Trả về JSON đúng các trường:
     }
 
     if (request.method === "POST" && pathname === "/api/ai-admin-report") {
+      const gateBlock = await enforceWorkerFeatureAccess("teacher_ai_admin_report", env, authCtx, cors);
+      if (gateBlock) return gateBlock;
       const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
       if (!checkRateLimit(`ai-report:${rateKey}`, 10)) {
         return jsonResponse({ error: "Vượt giới hạn tốc độ tổng hợp báo cáo AI trong phút." }, 429, cors);

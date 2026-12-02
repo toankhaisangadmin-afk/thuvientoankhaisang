@@ -20,6 +20,18 @@
         "dailyMicroGoalCount": { "type": "number" },
         "helpedCount": { "type": "number" },
         "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "accessStatus": { "type": "string", "enum": ["pending", "approved", "revoked"] },
+        "planTier": { "type": "string", "enum": ["free", "paid"] },
+        "identityStatus": { "type": "string", "enum": ["unverified", "pending_review", "verified", "rejected"] },
+        "registrationCompleted": { "type": "boolean" },
+        "registeredRole": { "type": "string", "enum": ["student", "teacher"] },
+        "schoolName": { "type": "string", "maxLength": 160 },
+        "gradeOrSubject": { "type": "string", "maxLength": 120 },
+        "identityNote": { "type": "string", "maxLength": 500 },
+        "googleEmailVerified": { "type": "boolean" },
+        "registeredAt": { "type": "string", "format": "date-time" },
+        "approvedBy": { "type": "string", "maxLength": 120 },
+        "approvedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -27,11 +39,14 @@
     },
     "UserPrivateContact": {
       "title": "UserPrivateContact",
-      "description": "Strictly isolated PII contact record for user and parent notification channels.",
+      "description": "Strictly isolated PII contact record for user identity verification and parent notification channels.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "verificationDetail": { "type": "string", "maxLength": 500 },
+        "nationalOrTeacherCode": { "type": "string", "maxLength": 80 },
         "parentEmail": { "type": "string", "maxLength": 200 },
         "parentZalo": { "type": "string", "maxLength": 60 },
         "parentMessenger": { "type": "string", "maxLength": 120 },
@@ -337,16 +352,33 @@
         "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "actorEmail": { "type": "string", "maxLength": 200 },
-        "actionType": { "type": "string", "enum": ["role_change", "user_status", "admin_grant", "question_review", "ticket_triage", "report_export"] },
+        "actionType": { "type": "string", "enum": ["role_change", "user_status", "admin_grant", "question_review", "ticket_triage", "report_export", "access_review", "plan_tier_change", "feature_config"] },
         "targetType": { "type": "string", "enum": ["user", "question", "ticket", "classroom", "system"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "actorId", "actorName", "actionType", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "FeatureEntitlementConfig": {
+      "title": "FeatureEntitlementConfig",
+      "description": "Admin-configurable Free vs Paid feature matrix separately for teachers and students.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "number" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "teacher": { "type": "object" },
+        "student": { "type": "object" }
+      },
+      "required": ["version", "updatedAt", "teacher", "student"]
     }
   },
   "firestore": {
+    "/systemConfig/{configId}": {
+      "schema": { "$ref": "#/entities/FeatureEntitlementConfig" },
+      "description": "Admin-managed global feature entitlement configurations."
+    },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Platform administrators registry."
