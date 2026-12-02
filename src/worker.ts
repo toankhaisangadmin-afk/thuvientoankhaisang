@@ -9,6 +9,18 @@ import {
   handleWorkerLibraryRoutes,
   type LibraryWorkerBindings,
 } from "./infrastructure/cloudflare/libraryWorkerRoutes";
+import {
+  AI_GUARDRAIL_SYSTEM_RULE,
+  isSafeHttpOrRelativeUrl,
+  isValidEmailAddress,
+  sanitizeAdminReportInput,
+  sanitizeAiMarkdownOutput,
+  sanitizeAiStructuredValue,
+  sanitizePromptText,
+  sanitizeSingleLineHeaderText,
+  validateAiGradeResult,
+  wrapUntrustedBlock,
+} from "./core/ai-security";
 
 // =============================================================================
 // 1. CLOUDFLARE EDGE BINDING TYPES (Self-contained, zero external type deps)
@@ -142,19 +154,30 @@ function isSafeHttpsExternalUrl(raw: string): boolean {
   try {
     const u = new URL(raw.trim());
     if (u.protocol !== "https:") return false;
-    const h = u.hostname.toLowerCase();
+    if (u.username || u.password) return false;
+    if (u.port && u.port !== "443") return false;
+    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
     if (
+      !h ||
       h === "localhost" ||
+      h.endsWith(".local") ||
+      h.endsWith(".internal") ||
+      h.endsWith(".localhost") ||
       h === "::1" ||
-      h === "[::1]" ||
+      h === "0.0.0.0" ||
       h.startsWith("127.") ||
       h.startsWith("10.") ||
       h.startsWith("192.168.") ||
       h.startsWith("169.254.") ||
+      h.startsWith("100.64.") ||
       /^172\.(1[6-9]|2\d|3[0-1])\./.test(h) ||
+      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) ||
       h.startsWith("fc") ||
       h.startsWith("fd") ||
-      h.startsWith("fe80")
+      h.startsWith("fe80") ||
+      h.startsWith("::ffff:") ||
+      /^\d+$/.test(h) ||
+      /^0x[0-9a-f]+$/i.test(h)
     ) {
       return false;
     }
@@ -460,14 +483,14 @@ function requireMutationAuth(
   ) {
     if (!env.ADMIN_TOKEN) {
       return jsonResponse(
-        { success: false, error: "ADMIN_TOKEN chưa được cấu hình trong Cloudflare Secrets." },
+        { success: false, error: "Tính năng quản trị hệ thống chưa được kích hoạt." },
         503,
         cors,
       );
     }
     if (!authCtx.isAdminToken) {
       return jsonResponse(
-        { success: false, error: "Unauthorized: Yêu cầu phiên Quản trị (ADMIN_TOKEN) hợp lệ." },
+        { success: false, error: "Unauthorized: Yêu cầu quyền Quản trị hợp lệ." },
         401,
         cors,
       );
@@ -603,6 +626,22 @@ async function verifyTurnstileIfConfigured(
   }
 }
 
+const ALLOWED_UPLOAD_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".pdf",
+  ".mp3",
+  ".wav",
+  ".m4a",
+]);
+
+function getUploadExtension(filename: string): string {
+  const idx = filename.lastIndexOf(".");
+  return idx >= 0 ? filename.slice(idx).toLowerCase() : "";
+}
+
 function sanitizeUploadKey(rawName: string): string {
   const cleaned = rawName
     .trim()
@@ -612,16 +651,15 @@ function sanitizeUploadKey(rawName: string): string {
   return cleaned || `asset-${Date.now()}.bin`;
 }
 
-function inferContentType(filename: string, provided?: string): string {
-  if (provided && provided !== "application/octet-stream") return provided;
+function inferContentType(filename: string): string {
   const lower = filename.toLowerCase();
   if (lower.endsWith(".png")) return "image/png";
   if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
   if (lower.endsWith(".webp")) return "image/webp";
-  if (lower.endsWith(".svg")) return "image/svg+xml";
   if (lower.endsWith(".pdf")) return "application/pdf";
   if (lower.endsWith(".mp3")) return "audio/mpeg";
   if (lower.endsWith(".wav")) return "audio/wav";
+  if (lower.endsWith(".m4a")) return "audio/mp4";
   return "application/octet-stream";
 }
 
@@ -742,13 +780,13 @@ async function callGeminiStreamResponse(params: {
             }
           }
         }
-        const trimmed = fullText.trim();
+        const trimmed = sanitizeAiMarkdownOutput(fullText);
         if (trimmed && params.onComplete) {
           params.onComplete(trimmed);
         }
         controller.enqueue(
           encoder.encode(
-            `data: ${JSON.stringify({ done: true, reply: trimmed, model: params.model })}\n\n`,
+            `data: ${JSON.stringify({ done: true, reply: trimmed })}\n\n`,
           ),
         );
       } catch (err) {
@@ -804,13 +842,6 @@ export default {
       return jsonResponse(
         {
           ok: true,
-          runtime: "cloudflare-workers",
-          bindings: {
-            db: Boolean(env.DB),
-            kv: Boolean(env.KV),
-            r2: Boolean(env.R2),
-            assets: Boolean(env.ASSETS),
-          },
           timestamp: new Date().toISOString(),
         },
         200,
@@ -818,7 +849,7 @@ export default {
       );
     }
 
-    // Public R2 Asset Streaming: GET /api/files/* & alias GET /api/cf/media/* (Cache API -> R2)
+    // Public Asset Streaming: GET /api/files/* & alias GET /api/cf/media/* (Strict Sandbox CSP)
     if (
       request.method === "GET" &&
       (pathname.startsWith("/api/files/") || pathname.startsWith("/api/cf/media/"))
@@ -829,19 +860,24 @@ export default {
       const prefix = pathname.startsWith("/api/files/") ? "/api/files/" : "/api/cf/media/";
       const objectKey = decodeURIComponent(pathname.slice(prefix.length)).replace(/^\/+/, "");
       if (!objectKey || objectKey.includes("..")) {
-        return jsonResponse({ error: "Invalid object key" }, 400, cors);
+        return jsonResponse({ error: "Đường dẫn tệp không hợp lệ." }, 400, cors);
       }
       const obj = await env.R2.get(objectKey);
       if (!obj || !obj.body) {
-        return jsonResponse({ error: "File not found in R2" }, 404, cors);
+        return jsonResponse({ error: "Không tìm thấy tệp." }, 404, cors);
       }
       const headers = new Headers(cors);
       if (typeof obj.writeHttpMetadata === "function") {
         obj.writeHttpMetadata(headers);
       }
-      if (!headers.has("Content-Type")) {
-        headers.set("Content-Type", obj.httpMetadata?.contentType || "application/octet-stream");
+      const resolvedCt =
+        headers.get("Content-Type") || obj.httpMetadata?.contentType || "application/octet-stream";
+      headers.set("Content-Type", resolvedCt);
+      if (resolvedCt.includes("svg") || resolvedCt.includes("html")) {
+        headers.set("Content-Disposition", "attachment");
       }
+      headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+      headers.set("X-Content-Type-Options", "nosniff");
       headers.set("etag", obj.httpEtag);
       headers.set("Cache-Control", "public, max-age=86400");
       const resp = new Response(obj.body, {
@@ -852,7 +888,7 @@ export default {
       return resp;
     }
 
-    // List D1 Items with Edge Cache API -> KV -> D1
+    // List Public Library Items (No internal cache telemetry exposed)
     if (request.method === "GET" && pathname === "/api/items") {
       const edgeHit = await matchEdgeCache(request);
       if (edgeHit) return edgeHit;
@@ -861,7 +897,7 @@ export default {
       const cached = await env.KV.get<unknown[]>(cacheKey, "json");
       if (cached) {
         const resp = jsonResponse(
-          { source: "KV_CACHE", data: cached },
+          { data: cached },
           200,
           cors,
           { "Cache-Control": "public, max-age=30, stale-while-revalidate=60" },
@@ -876,7 +912,7 @@ export default {
         ),
       );
       const resp = jsonResponse(
-        { source: "D1_DATABASE", data: results || [] },
+        { data: results || [] },
         200,
         cors,
         { "Cache-Control": "public, max-age=30, stale-while-revalidate=60" },
@@ -885,38 +921,24 @@ export default {
       return resp;
     }
 
-    // List R2 Media Assets (KV Read-Through Cache)
+    // Admin-only Media Assets Listing
     if (request.method === "GET" && pathname === "/api/files") {
-      const cached = await env.KV.get<unknown>("cache:files_list", "json");
-      if (cached) {
-        return jsonResponse({ ok: true, files: cached, cached: true }, 200, cors);
+      const preAuth = await authenticateRequest(request, env);
+      if (!(await isAdminAuthorized(env, preAuth))) {
+        return jsonResponse({ error: "Unauthorized: Chỉ Quản trị viên mới có quyền xem danh sách tệp." }, 401, cors);
       }
       const rows = await env.DB.prepare(
         "SELECT id, tenant_id, object_key, public_url, content_type, size_bytes, created_at FROM media_assets ORDER BY created_at DESC LIMIT 100",
       ).all<Record<string, unknown>>();
-      const files = rows.results || [];
-      ctx.waitUntil(
-        env.KV.put("cache:files_list", JSON.stringify(files), { expirationTtl: 300 }).catch(
-          () => undefined,
-        ),
-      );
-      return jsonResponse({ ok: true, files, cached: false }, 200, cors);
+      return jsonResponse({ ok: true, files: rows.results || [] }, 200, cors);
     }
 
-    // Infrastructure Snapshot (Edge Cache API -> KV -> D1)
+    // Admin-only System Snapshot
     if (request.method === "GET" && pathname === "/api/cf/snapshot") {
-      const edgeHit = await matchEdgeCache(request);
-      if (edgeHit) return edgeHit;
-
-      const cached = await env.KV.get<Record<string, unknown>>("cache:snapshot", "json");
-      if (cached) {
-        const resp = jsonResponse(cached, 200, cors, {
-          "Cache-Control": "public, max-age=20, stale-while-revalidate=40",
-        });
-        putEdgeCache(ctx, request, resp, "public, max-age=20, stale-while-revalidate=40");
-        return resp;
+      const preAuth = await authenticateRequest(request, env);
+      if (!(await isAdminAuthorized(env, preAuth))) {
+        return jsonResponse({ error: "Unauthorized: Chỉ Quản trị viên mới có quyền xem thống kê hệ thống." }, 401, cors);
       }
-
       const [tenants, learners, exams, questions, media, live, aiAgg] = await Promise.all([
         env.DB.prepare("SELECT COUNT(*) AS cnt FROM tenants").first<{ cnt: number }>(),
         env.DB.prepare("SELECT COUNT(*) AS cnt FROM learners").first<{ cnt: number }>(),
@@ -946,16 +968,7 @@ export default {
           lastUpdatedAt: new Date().toISOString(),
         },
       };
-      ctx.waitUntil(
-        env.KV.put("cache:snapshot", JSON.stringify(snapshot), { expirationTtl: 60 }).catch(
-          () => undefined,
-        ),
-      );
-      const resp = jsonResponse(snapshot, 200, cors, {
-        "Cache-Control": "public, max-age=20, stale-while-revalidate=40",
-      });
-      putEdgeCache(ctx, request, resp, "public, max-age=20, stale-while-revalidate=40");
-      return resp;
+      return jsonResponse(snapshot, 200, cors, { "Cache-Control": "private, no-store" });
     }
 
     // Live Sessions List (KV Cached)
@@ -1101,9 +1114,13 @@ export default {
     }
 
     if (request.method === "POST" && pathname === "/api/auth/verify") {
+      const rateKey = request.headers.get("CF-Connecting-IP") || "anon";
+      if (!checkRateLimit(`auth-verify:${rateKey}`, 10)) {
+        return jsonResponse({ success: false, error: "Thử đăng nhập quá nhiều lần. Vui lòng đợi 1 phút." }, 429, cors);
+      }
       if (!env.ADMIN_TOKEN) {
         return jsonResponse(
-          { success: false, error: "ADMIN_TOKEN chưa được cấu hình trong Cloudflare Secrets." },
+          { success: false, error: "Tính năng quản trị hệ thống chưa được kích hoạt." },
           503,
           cors,
         );
@@ -1117,13 +1134,13 @@ export default {
         ))
       ) {
         return jsonResponse(
-          { success: false, error: "Xác minh Turnstile chống bot không thành công." },
+          { success: false, error: "Xác minh bảo mật không thành công." },
           403,
           cors,
         );
       }
       if (!authCtx.isAdminToken) {
-        return jsonResponse({ success: false, error: "Sai Admin Token" }, 401, cors);
+        return jsonResponse({ success: false, error: "Mã xác thực quản trị không đúng." }, 401, cors);
       }
       const cookie = await createAdminSessionCookie(env, request);
       return jsonResponse({ success: true }, 200, cors, { "Set-Cookie": cookie });
@@ -1136,12 +1153,16 @@ export default {
         image_url?: string;
       };
       const title = String(body.title || "").trim().slice(0, 200);
-      if (!title) return jsonResponse({ error: "Thiếu title" }, 400, cors);
+      if (!title) return jsonResponse({ error: "Thiếu tiêu đề học liệu." }, 400, cors);
+      const imageUrl = body.image_url ? String(body.image_url).trim().slice(0, 500) : "";
+      if (imageUrl && !isSafeHttpOrRelativeUrl(imageUrl)) {
+        return jsonResponse({ error: "Liên kết hình ảnh không hợp lệ." }, 400, cors);
+      }
 
       const res = await env.DB.prepare(
         "INSERT INTO items (title, description, image_url) VALUES (?, ?, ?)",
       )
-        .bind(title, String(body.description || "").slice(0, 2000), String(body.image_url || "").slice(0, 500))
+        .bind(title, String(body.description || "").slice(0, 2000), imageUrl)
         .run();
 
       invalidateEdgeCaches(ctx, env, url.origin, ["cache:items:all"], ["/api/items"]);
@@ -1205,9 +1226,17 @@ export default {
 
       const tenantId = String(formData.get("tenantId") || "tks-national").slice(0, 64);
       const safeName = sanitizeUploadKey(file.name);
+      const ext = getUploadExtension(safeName);
+      if (!ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
+        return jsonResponse(
+          { error: "Định dạng tệp không được hỗ trợ. Chỉ chấp nhận PNG, JPG, WEBP, PDF, MP3, WAV, M4A." },
+          400,
+          cors,
+        );
+      }
       const uniqueId = crypto.randomUUID();
       const objectKey = `uploads/${Date.now()}-${uniqueId}-${safeName}`;
-      const contentType = inferContentType(safeName, file.type);
+      const contentType = inferContentType(safeName);
       const buffer = await file.arrayBuffer();
       const digest = (await sha256Hex(buffer)).slice(0, 32);
       const publicUrl = `/api/files/${objectKey}`;
@@ -1272,7 +1301,7 @@ export default {
       const signature = request.headers.get("X-Webhook-Signature") || "";
       const secret = env.PAYMENT_WEBHOOK_SECRET;
       if (!secret) {
-        return jsonResponse({ error: "PAYMENT_WEBHOOK_SECRET chưa được cấu hình." }, 503, cors);
+        return jsonResponse({ error: "Cổng đối soát thanh toán tự động chưa được kích hoạt." }, 503, cors);
       }
       const validSig = await verifyHmacSha256Hex(secret, rawBody, signature);
       if (!validSig && !authCtx.isAdminToken) {
@@ -1364,14 +1393,23 @@ export default {
           continue;
         }
         try {
-          const resp = await fetch(item.source_url);
+          const resp = await fetch(item.source_url, { redirect: "error" });
           if (!resp.ok) {
             failedCount++;
             continue;
           }
+          const respType = (resp.headers.get("content-type") || "").toLowerCase();
+          if (respType && !respType.startsWith("image/") && !respType.startsWith("audio/")) {
+            failedCount++;
+            continue;
+          }
           const buf = await resp.arrayBuffer();
+          if (buf.byteLength <= 0 || buf.byteLength > 10 * 1024 * 1024) {
+            failedCount++;
+            continue;
+          }
           await env.R2.put(item.object_key, buf, {
-            httpMetadata: { contentType: resp.headers.get("content-type") || item.content_type },
+            httpMetadata: { contentType: respType || item.content_type },
           });
           await env.DB.prepare("UPDATE media_assets SET size_bytes = ? WHERE id = ?")
             .bind(buf.byteLength, item.id)
@@ -1477,14 +1515,14 @@ export default {
     if (request.method === "POST" && /^\/api\/cf\/live-sessions\/[^/]+\/checkin$/.test(pathname)) {
       if (!user) return jsonResponse({ error: "Yêu cầu đăng nhập Google để điểm danh." }, 401, cors);
       const sessionId = decodeURIComponent(pathname.split("/")[4]);
-      const body = (await request.json()) as { studentId?: string; studentName?: string };
-      const learnerId = String(body.studentId || user.uid);
+      const body = (await request.json()) as { studentName?: string };
+      const learnerId = user.uid;
       const attId = `att-${sessionId}-${learnerId}`;
 
       await env.DB.prepare(
         "INSERT OR IGNORE INTO live_session_attendance (id, session_id, learner_id, learner_name) VALUES (?, ?, ?, ?)",
       )
-        .bind(attId, sessionId, learnerId, String(body.studentName || user.name))
+        .bind(attId, sessionId, learnerId, sanitizePromptText(body.studentName || user.name, 120) || user.name)
         .run();
 
       await env.DB.prepare(
@@ -1518,13 +1556,16 @@ export default {
 
     if (request.method === "POST" && pathname === "/api/cf/vnedu/qr-invite") {
       if (!user) return jsonResponse({ error: "Yêu cầu đăng nhập." }, 401, cors);
+      if (!checkRateLimit(`qr-invite:${user.uid}`, 20)) {
+        return jsonResponse({ error: "Vượt giới hạn tạo mã mời trong phút." }, 429, cors);
+      }
       const body = (await request.json()) as Record<string, unknown>;
-      const studentCode = String(body.studentCode || "").trim().toUpperCase();
+      const studentCode = sanitizePromptText(body.studentCode, 40).toUpperCase();
       if (!studentCode) return jsonResponse({ error: "Thiếu mã học sinh." }, 400, cors);
 
-      const tenantId = String(body.tenantId || "tks-national");
-      const classCodeHash = String(body.classCodeHash || "ryo9xp").trim().toLowerCase();
-      const studentName = String(body.studentName || `Học sinh ${studentCode}`).trim();
+      const tenantId = sanitizePromptText(body.tenantId || "tks-national", 64) || "tks-national";
+      const classCodeHash = sanitizePromptText(body.classCodeHash || "ryo9xp", 64).toLowerCase() || "ryo9xp";
+      const studentName = sanitizePromptText(body.studentName || `Học sinh ${studentCode}`, 120) || `Học sinh ${studentCode}`;
       const token = `TKS-QR-${crypto.randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
       const expiresAt = new Date(Date.now() + 7 * 86400 * 1000).toISOString();
 
@@ -1545,8 +1586,11 @@ export default {
 
     if (request.method === "POST" && pathname === "/api/cf/vnedu/link-by-token") {
       if (!user) return jsonResponse({ error: "Yêu cầu đăng nhập." }, 401, cors);
+      if (!checkRateLimit(`qr-link:${user.uid}`, 15)) {
+        return jsonResponse({ error: "Thử mã mời quá nhiều lần. Vui lòng đợi 1 phút." }, 429, cors);
+      }
       const body = (await request.json()) as { token?: string };
-      const token = String(body.token || "").trim().toUpperCase();
+      const token = sanitizePromptText(body.token, 64).toUpperCase();
       if (!token) return jsonResponse({ error: "Thiếu mã mời QR." }, 400, cors);
 
       const invite = await env.DB.prepare("SELECT * FROM qr_invite_tokens WHERE token = ?")
@@ -1555,9 +1599,14 @@ export default {
       if (!invite || new Date(String(invite.expires_at)).getTime() < Date.now()) {
         return jsonResponse({ error: "Mã mời QR không hợp lệ hoặc đã hết hạn." }, 404, cors);
       }
+      if (invite.used_by_uid && String(invite.used_by_uid) !== user.uid) {
+        return jsonResponse({ error: "Mã mời QR này đã được liên kết bởi một tài khoản phụ huynh khác." }, 409, cors);
+      }
 
-      await env.DB.prepare("UPDATE qr_invite_tokens SET used_by_uid = ?, used_at = ? WHERE token = ?")
-        .bind(user.uid, new Date().toISOString(), token)
+      await env.DB.prepare(
+        "UPDATE qr_invite_tokens SET used_by_uid = ?, used_at = ? WHERE token = ? AND (used_by_uid IS NULL OR used_by_uid = ?)",
+      )
+        .bind(user.uid, new Date().toISOString(), token, user.uid)
         .run();
 
       invalidateKvKeys(ctx, env.KV, [`cache:qr_invite:${token}`]);
@@ -1630,7 +1679,7 @@ export default {
       const secret = (env.EMBED_SIGNING_SECRET || "").trim();
       if (!secret) {
         return jsonResponse(
-          { error: "EMBED_SIGNING_SECRET chưa được cấu hình trong Cloudflare Secrets." },
+          { error: "Tính năng tạo mã nhúng hiện chưa sẵn sàng." },
           503,
           cors,
         );
@@ -1640,8 +1689,14 @@ export default {
         module?: string;
         targetOrigin?: string;
       };
+      const safeTenant = sanitizePromptText(body.tenantId || "tks-national", 64).replace(/\|/g, "") || "tks-national";
+      const safeModule =
+        body.module === "azota_exam" || body.module === "live_classroom"
+          ? body.module
+          : "vnedu_parent";
+      const safeOrigin = sanitizePromptText(body.targetOrigin || "", 200).replace(/\|/g, "");
       const expiresAt = new Date(Date.now() + 7 * 86400 * 1000).toISOString();
-      const payloadStr = `${body.tenantId || "tks-national"}|${body.module || "vnedu_parent"}|${body.targetOrigin || ""}|${expiresAt}`;
+      const payloadStr = `${safeTenant}|${safeModule}|${safeOrigin}|${expiresAt}`;
       const sig = await signHmacSha256Hex(secret, payloadStr);
       return jsonResponse(
         {
@@ -1669,7 +1724,7 @@ export default {
         return jsonResponse({ error: "Vượt giới hạn tốc độ hỏi Gia sư AI trong phút." }, 429, cors);
       }
       if (!env.GEMINI_API_KEY) {
-        return jsonResponse({ error: "GEMINI_API_KEY chưa được cấu hình trong Cloudflare Secrets." }, 503, cors);
+        return jsonResponse({ error: "Dịch vụ Gia sư AI tạm thời chưa khả dụng." }, 503, cors);
       }
       const body = (await request.json()) as {
         prompt?: string;
@@ -1678,8 +1733,8 @@ export default {
         conversationHistory?: Array<{ role?: string; text?: string }>;
         stream?: boolean;
       };
-      const basePrompt = String(body.prompt || "").trim();
-      const followUp = String(body.followUpMessage || "").trim();
+      const basePrompt = sanitizePromptText(body.prompt, 4000);
+      const followUp = sanitizePromptText(body.followUpMessage, 1500);
       if (!basePrompt && !followUp) {
         return jsonResponse({ error: "Thiếu nội dung câu hỏi hoặc prompt Gia sư AI." }, 400, cors);
       }
@@ -1687,8 +1742,9 @@ export default {
       const wantsStream =
         Boolean(body.stream) ||
         (request.headers.get("Accept") || "").includes("text/event-stream");
-      const isInitialHint = !followUp && Boolean(body.question?.id);
-      const cacheKey = await sha256Hex(`${body.question?.id || ""}::${basePrompt}`);
+      const safeQuestionId = sanitizePromptText(body.question?.id, 120);
+      const isInitialHint = !followUp && Boolean(safeQuestionId);
+      const cacheKey = await sha256Hex(`${safeQuestionId}::${basePrompt}`);
 
       if (isInitialHint) {
         const kvCached = await env.KV.get(`ai:${cacheKey}`);
@@ -1703,7 +1759,7 @@ export default {
               env.KV.delete("cache:snapshot"),
             ]).catch(() => undefined),
           );
-          return jsonResponse({ reply: kvCached, cached: true }, 200, cors);
+          return jsonResponse({ reply: sanitizeAiMarkdownOutput(kvCached) }, 200, cors);
         }
       }
 
@@ -1715,21 +1771,28 @@ Nguyên tắc sư phạm BẮT BUỘC:
    - Nấc 2 (Câu hỏi gợi mở): Đặt 1–2 câu hỏi dẫn dắt ngắn giúp học sinh tự nhớ lại công thức/định lý của dạng toán.
    - Nấc 3 (Hướng biến đổi & Bẫy phòng thi): Nêu bước biến đổi mấu chốt và cảnh báo bẫy hay sai — KHÔNG tiết lộ thẳng chữ cái đáp án cuối (A/B/C/D) ở lượt gợi ý đầu tiên trừ khi học sinh hỏi tiếp để kiểm tra hoặc yêu cầu chốt đáp án.
 3. Ở các lượt hỏi tiếp theo (follow-up), giải đáp trực tiếp vào vướng mắc học sinh vừa nêu.
-4. Mọi biểu thức toán học PHẢI bọc trong LaTeX inline $...$ hoặc block $$...$$ chuẩn KaTeX.`;
+4. Mọi biểu thức toán học PHẢI bọc trong LaTeX inline $...$ hoặc block $$...$$ chuẩn KaTeX.
+${AI_GUARDRAIL_SYSTEM_RULE}`;
 
       const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
-      if (basePrompt) contents.push({ role: "user", parts: [{ text: basePrompt }] });
+      if (basePrompt) {
+        contents.push({ role: "user", parts: [{ text: wrapUntrustedBlock("student_prompt", basePrompt, 4000) }] });
+      }
       if (Array.isArray(body.conversationHistory)) {
-        for (const turn of body.conversationHistory) {
-          const text = String(turn?.text || "").trim();
+        for (const turn of body.conversationHistory.slice(-10)) {
+          const text = sanitizePromptText(turn?.text, 1500);
           if (!text) continue;
-          contents.push({ role: turn.role === "assistant" ? "model" : "user", parts: [{ text }] });
+          const isModel = turn.role === "assistant";
+          contents.push({
+            role: isModel ? "model" : "user",
+            parts: [{ text: isModel ? text : wrapUntrustedBlock("student_followup", text, 1500) }],
+          });
         }
       }
       if (followUp) {
         contents.push({
           role: "user",
-          parts: [{ text: `Câu hỏi tiếp theo của học sinh: ${followUp}` }],
+          parts: [{ text: `Câu hỏi tiếp theo của học sinh:\n${wrapUntrustedBlock("student_followup", followUp, 1500)}` }],
         });
       }
 
@@ -1737,14 +1800,15 @@ Nguyên tắc sư phạm BẮT BUỘC:
       const modelName = useLite ? "gemini-3.1-flash-lite" : "gemini-4-hydrogen";
 
       const persistInitialCache = (replyText: string) => {
-        if (!isInitialHint || !replyText) return;
+        const cleanReply = sanitizeAiMarkdownOutput(replyText);
+        if (!isInitialHint || !cleanReply) return;
         ctx.waitUntil(
           Promise.all([
-            env.KV.put(`ai:${cacheKey}`, replyText, { expirationTtl: 604800 }),
+            env.KV.put(`ai:${cacheKey}`, cleanReply, { expirationTtl: 604800 }),
             env.DB.prepare(
               "INSERT OR IGNORE INTO ai_response_cache (cache_key, question_id, mode, model_used, response_text, hit_count, estimated_tokens_saved) VALUES (?, ?, 'socratic_3step', ?, ?, 1, 0)",
             )
-              .bind(cacheKey, body.question?.id || null, modelName, replyText)
+              .bind(cacheKey, safeQuestionId || null, modelName, cleanReply)
               .run(),
             env.KV.delete("cache:snapshot"),
           ]).catch(() => undefined),
@@ -1762,18 +1826,20 @@ Nguyên tắc sư phạm BẮT BUỘC:
             onComplete: persistInitialCache,
           });
         }
-        const reply = await callGeminiGenerateContent({
-          apiKey: env.GEMINI_API_KEY,
-          model: modelName,
-          prompt: followUp || basePrompt,
-          systemInstruction,
-          contents,
-        });
+        const reply = sanitizeAiMarkdownOutput(
+          await callGeminiGenerateContent({
+            apiKey: env.GEMINI_API_KEY,
+            model: modelName,
+            prompt: followUp || basePrompt,
+            systemInstruction,
+            contents,
+          }),
+        );
         persistInitialCache(reply);
-        return jsonResponse({ reply, cached: false, model: modelName }, 200, cors);
+        return jsonResponse({ reply }, 200, cors);
       } catch (err) {
         return jsonResponse(
-          { error: err instanceof Error ? err.message : "Lỗi gọi Gemini AI." },
+          { error: err instanceof Error ? err.message : "Lỗi gọi trợ lý AI." },
           502,
           cors,
         );
@@ -1786,7 +1852,7 @@ Nguyên tắc sư phạm BẮT BUỘC:
         return jsonResponse({ error: "Vượt giới hạn tốc độ biên soạn AI trong phút." }, 429, cors);
       }
       if (!env.GEMINI_API_KEY) {
-        return jsonResponse({ error: "GEMINI_API_KEY chưa được cấu hình trong Cloudflare Secrets." }, 503, cors);
+        return jsonResponse({ error: "Dịch vụ biên soạn AI tạm thời chưa khả dụng." }, 503, cors);
       }
       const body = (await request.json()) as {
         sourceQuestion?: {
@@ -1806,25 +1872,29 @@ Nguyên tắc sư phạm BẮT BUỘC:
         secondTopic?: string;
         teacherNote?: string;
       };
-      if (!body.sourceQuestion?.content) {
+      const sourceContent = sanitizePromptText(body.sourceQuestion?.content, 4000);
+      if (!sourceContent) {
         return jsonResponse({ error: "Thiếu nội dung câu hỏi gốc để tái tạo." }, 400, cors);
       }
-      const targetFormat = body.targetFormat || body.sourceQuestion.format || "mcq";
-      const targetDifficulty = body.targetDifficulty || body.sourceQuestion.difficulty || "van_dung";
+      const targetFormat = sanitizePromptText(body.targetFormat || body.sourceQuestion?.format || "mcq", 32);
+      const targetDifficulty = sanitizePromptText(body.targetDifficulty || body.sourceQuestion?.difficulty || "van_dung", 32);
+      const secondTopic = sanitizePromptText(body.secondTopic, 160);
+      const teacherNote = sanitizePromptText(body.teacherNote, 1000);
       const modeInstruction =
         body.remixMode === "cross_topic_synthesis"
-          ? `PHỐI TRỘN LIÊN CHỦ ĐỀ: Kết hợp dạng toán gốc ("${body.sourceQuestion.questionCategory || body.sourceQuestion.topic || ""}") với chủ đề "${body.secondTopic || "Cực trị / Xác suất"}".`
+          ? `PHỐI TRỘN LIÊN CHỦ ĐỀ: Kết hợp dạng toán gốc với chủ đề "${secondTopic || "Cực trị / Xác suất"}".`
           : body.remixMode === "format_transform"
             ? `CHUYỂN ĐỔI ĐỊNH DẠNG sang "${targetFormat}".`
             : "TÁI TẠO BIẾN THỂ MỚI: Thay đổi số liệu, hàm số hoặc ngữ cảnh thực tế nhưng giữ nguyên phương pháp giải.";
 
-      const prompt = `Bạn là Chuyên gia Khảo thí Toán Khai Sáng (GDPT 2018). Hãy tạo 1 câu hỏi MỚI hoàn toàn chính xác từ câu hỏi gốc dưới đây.
+      const prompt = `Bạn là Chuyên gia Khảo thí Toán Khai Sáng (GDPT 2018). Hãy tạo 1 câu hỏi MỚI hoàn toàn chính xác từ dữ liệu câu hỏi gốc dưới đây.
 NHIỆM VỤ: ${modeInstruction}
 Định dạng: "${targetFormat}" | Độ khó: "${targetDifficulty}"
-${body.teacherNote ? `Lưu ý giáo viên: ${body.teacherNote}` : ""}
-CÂU HỎI GỐC (${body.sourceQuestion.subjectId || "math"} - ${body.sourceQuestion.grade || "GRADE_12"}):
-${body.sourceQuestion.content}
-Lời giải gốc: ${body.sourceQuestion.explanation || ""}
+${teacherNote ? `Lưu ý giáo viên:\n${wrapUntrustedBlock("teacher_note", teacherNote, 1000)}` : ""}
+CÂU HỎI GỐC (${sanitizePromptText(body.sourceQuestion?.subjectId || "math", 32)} - ${sanitizePromptText(body.sourceQuestion?.grade || "GRADE_12", 32)}):
+${wrapUntrustedBlock("source_question", sourceContent, 4000)}
+Lời giải gốc:
+${wrapUntrustedBlock("source_explanation", body.sourceQuestion?.explanation || "", 4000)}
 
 Trả về JSON đúng cấu trúc:
 {
@@ -1842,9 +1912,11 @@ Trả về JSON đúng cấu trúc:
           apiKey: env.GEMINI_API_KEY,
           model: "gemini-4-hydrogen",
           prompt,
+          systemInstruction: `Chuyên gia Khảo thí Toán Khai Sáng.\n${AI_GUARDRAIL_SYSTEM_RULE}`,
           responseMimeType: "application/json",
         });
-        return jsonResponse({ remixedQuestion: safeJsonParse(rawJson, {}) }, 200, cors);
+        const cleanObj = sanitizeAiStructuredValue(safeJsonParse<Record<string, unknown>>(rawJson, {}));
+        return jsonResponse({ remixedQuestion: cleanObj }, 200, cors);
       } catch (err) {
         return jsonResponse(
           { error: err instanceof Error ? err.message : "Lỗi AI tái tạo câu hỏi." },
@@ -1860,7 +1932,7 @@ Trả về JSON đúng cấu trúc:
         return jsonResponse({ error: "Vượt giới hạn tốc độ chấm bài AI trong phút." }, 429, cors);
       }
       if (!env.GEMINI_API_KEY) {
-        return jsonResponse({ error: "GEMINI_API_KEY chưa được cấu hình trong Cloudflare Secrets." }, 503, cors);
+        return jsonResponse({ error: "Dịch vụ chấm bài AI tạm thời chưa khả dụng." }, 503, cors);
       }
       const body = (await request.json()) as {
         assignmentTitle?: string;
@@ -1879,9 +1951,9 @@ Trả về JSON đúng cấu trúc:
         return jsonResponse({ error: "Thiếu dữ liệu bài làm để AI chấm điểm." }, 400, cors);
       }
 
-      const wrongOrOpen = body.questionsSummary.filter((item) => {
-        const stu = (item.studentAnswer || "").trim().replace(",", ".").toLowerCase();
-        const can = (item.canonicalAnswer || "").trim().replace(",", ".").toLowerCase();
+      const wrongOrOpen = body.questionsSummary.slice(0, 60).filter((item) => {
+        const stu = String(item.studentAnswer || "").trim().replace(",", ".").toLowerCase();
+        const can = String(item.canonicalAnswer || "").trim().replace(",", ".").toLowerCase();
         return !stu || !can || stu !== can;
       });
       const itemsForAi =
@@ -1889,13 +1961,15 @@ Trả về JSON đúng cấu trúc:
       const summaryText = itemsForAi
         .map(
           (item) =>
-            `Câu ${item.index}: ${item.content}\n- Học sinh: ${item.studentAnswer || "Chưa trả lời"}\n- Đáp án chuẩn: ${item.canonicalAnswer}\n- Lời giải: ${item.canonicalExplanation}`,
+            `Câu ${Number(item.index) || 1}: ${sanitizePromptText(item.content, 1000)}\n- Bài làm học sinh: ${wrapUntrustedBlock("student_answer", item.studentAnswer || "Chưa trả lời", 500)}\n- Đáp án chuẩn: ${sanitizePromptText(item.canonicalAnswer, 300)}\n- Lời giải: ${sanitizePromptText(item.canonicalExplanation, 1000)}`,
         )
         .join("\n\n");
 
-      const prompt = `Bạn là Trợ lý Chấm bài Học thuật Toán Khai Sáng. Đánh giá bài "${body.assignmentTitle || ""}" của học sinh ${body.studentName || ""}.
-Điểm trắc nghiệm: ${body.autoScore10 ?? 0}/10 (${wrongOrOpen.length}/${body.questionsSummary.length} câu cần phân tích).
-Bài tự luận thêm: ${body.essayExplanation || "(Không có)"}
+      const safeAutoScore = Math.min(10, Math.max(0, Number(body.autoScore10 || 0) || 0));
+      const prompt = `Bạn là Trợ lý Chấm bài Học thuật Toán Khai Sáng. Đánh giá bài "${sanitizePromptText(body.assignmentTitle, 200)}" của học sinh "${sanitizePromptText(body.studentName, 120)}".
+Điểm trắc nghiệm: ${safeAutoScore}/10 (${wrongOrOpen.length}/${body.questionsSummary.length} câu cần phân tích).
+Bài tự luận thêm của học sinh:
+${wrapUntrustedBlock("student_essay", body.essayExplanation || "(Không có)", 4000)}
 Chi tiết:
 ${summaryText}
 
@@ -1906,9 +1980,11 @@ Trả về JSON: { "aiScore10": number, "feedbackMarkdown": string }`;
           apiKey: env.GEMINI_API_KEY,
           model: "gemini-4-hydrogen",
           prompt,
+          systemInstruction: `Trợ lý Chấm bài Học thuật. Chấm điểm khách quan đúng đáp án chuẩn.\n${AI_GUARDRAIL_SYSTEM_RULE}`,
           responseMimeType: "application/json",
         });
-        return jsonResponse(safeJsonParse(rawJson, { aiScore10: body.autoScore10 ?? 0, feedbackMarkdown: "" }), 200, cors);
+        const validated = validateAiGradeResult(safeJsonParse(rawJson, {}), safeAutoScore);
+        return jsonResponse(validated, 200, cors);
       } catch (err) {
         return jsonResponse(
           { error: err instanceof Error ? err.message : "Lỗi AI chấm bài." },
@@ -1919,6 +1995,10 @@ Trả về JSON: { "aiScore10": number, "feedbackMarkdown": string }`;
     }
 
     if (request.method === "POST" && pathname === "/api/parent-report/dispatch") {
+      const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
+      if (!checkRateLimit(`parent-dispatch:${rateKey}`, 10)) {
+        return jsonResponse({ error: "Gửi phiếu liên lạc quá nhanh. Vui lòng đợi 1 phút." }, 429, cors);
+      }
       const body = (await request.json()) as {
         reportId?: string;
         studentName?: string;
@@ -1930,17 +2010,32 @@ Trả về JSON: { "aiScore10": number, "feedbackMarkdown": string }`;
         parentEmail?: string;
         reportUrl?: string;
       };
-      if (!body.reportId || !body.studentName) {
+      const studentName = sanitizeSingleLineHeaderText(body.studentName, 120);
+      const classroomName = sanitizeSingleLineHeaderText(body.classroomName, 120);
+      if (!body.reportId || !studentName) {
         return jsonResponse({ error: "Thiếu thông tin phiếu báo cáo học sinh." }, 400, cors);
       }
 
-      const subject = `[Toán Khai Sáng] Phiếu đánh giá học tập của em ${body.studentName} - ${body.classroomName || ""}`;
-      const messageText = `Kính gửi Phụ huynh em ${body.studentName} (${body.classroomName || ""}),\n• Điểm trung bình hiện tại: ${body.avgScore10 ?? 0}/10\n${body.strengths ? `• Điểm mạnh: ${body.strengths}\n` : ""}${body.weaknesses ? `• Cần rèn thêm: ${body.weaknesses}\n` : ""}• Nhận xét của Thầy/Cô: ${body.teacherComment || ""}\n• Xem phiếu chi tiết tại: ${body.reportUrl || ""}`;
+      const parentEmail = String(body.parentEmail || "").trim();
+      if (parentEmail && !isValidEmailAddress(parentEmail)) {
+        return jsonResponse({ error: "Địa chỉ email phụ huynh không hợp lệ." }, 400, cors);
+      }
+      const safeReportUrl = isSafeHttpOrRelativeUrl(body.reportUrl) ? String(body.reportUrl).trim() : "";
+      const avgScore10 = Math.min(10, Math.max(0, Number(body.avgScore10 || 0) || 0));
+      const strengths = sanitizePromptText(body.strengths, 1000);
+      const weaknesses = sanitizePromptText(body.weaknesses, 1000);
+      const teacherComment = sanitizePromptText(body.teacherComment, 3000);
+
+      const subject = sanitizeSingleLineHeaderText(
+        `[Toán Khai Sáng] Phiếu đánh giá học tập của em ${studentName}${classroomName ? ` - ${classroomName}` : ""}`,
+        180,
+      );
+      const messageText = `Kính gửi Phụ huynh em ${studentName}${classroomName ? ` (${classroomName})` : ""},\n• Điểm trung bình hiện tại: ${avgScore10}/10\n${strengths ? `• Điểm mạnh: ${strengths}\n` : ""}${weaknesses ? `• Cần rèn thêm: ${weaknesses}\n` : ""}• Nhận xét của Thầy/Cô: ${teacherComment}\n${safeReportUrl ? `• Xem phiếu chi tiết tại: ${safeReportUrl}` : ""}`;
 
       let emailDispatched = false;
       const resendKey = (env.RESEND_API_KEY || "").trim();
       const resendFrom = (env.RESEND_FROM_EMAIL || ROOT_ADMIN_EMAIL).trim();
-      if (resendKey && body.parentEmail) {
+      if (resendKey && parentEmail && isValidEmailAddress(parentEmail)) {
         try {
           const resp = await fetch("https://api.resend.com/emails", {
             method: "POST",
@@ -1950,7 +2045,7 @@ Trả về JSON: { "aiScore10": number, "feedbackMarkdown": string }`;
             },
             body: JSON.stringify({
               from: resendFrom,
-              to: [body.parentEmail],
+              to: [parentEmail],
               subject,
               text: messageText,
             }),
@@ -1961,7 +2056,7 @@ Trả về JSON: { "aiScore10": number, "feedbackMarkdown": string }`;
         }
       }
 
-      const mailtoUrl = `mailto:${encodeURIComponent(body.parentEmail || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(messageText)}`;
+      const mailtoUrl = `mailto:${encodeURIComponent(parentEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(messageText)}`;
       return jsonResponse(
         {
           emailDispatched,
@@ -1975,8 +2070,12 @@ Trả về JSON: { "aiScore10": number, "feedbackMarkdown": string }`;
     }
 
     if (request.method === "POST" && pathname === "/api/ai-lesson-plan") {
+      const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
+      if (!checkRateLimit(`ai-lesson:${rateKey}`, 10)) {
+        return jsonResponse({ error: "Vượt giới hạn tốc độ soạn giáo án AI trong phút." }, 429, cors);
+      }
       if (!env.GEMINI_API_KEY) {
-        return jsonResponse({ error: "GEMINI_API_KEY chưa được cấu hình trong Cloudflare Secrets." }, 503, cors);
+        return jsonResponse({ error: "Dịch vụ soạn giáo án AI tạm thời chưa khả dụng." }, 503, cors);
       }
       const body = (await request.json()) as {
         subjectName?: string;
@@ -1986,22 +2085,22 @@ Trả về JSON: { "aiScore10": number, "feedbackMarkdown": string }`;
         durationPeriods?: number;
         teacherNote?: string;
       };
-      const lessonTitle = String(body.lessonTitle || "").trim();
+      const lessonTitle = sanitizePromptText(body.lessonTitle, 200);
       if (!lessonTitle) {
         return jsonResponse({ error: "Thiếu tên bài học để soạn giáo án CV 5512." }, 400, cors);
       }
-      const subjectName = String(body.subjectName || "Toán học").trim();
-      const gradeLevel = String(body.gradeLevel || "Lớp 12").trim();
-      const textbookSeries = String(body.textbookSeries || "Kết nối tri thức với cuộc sống").trim();
-      const durationPeriods = Math.max(1, Math.min(6, Number(body.durationPeriods || 2)));
-      const teacherNote = String(body.teacherNote || "").trim();
+      const subjectName = sanitizePromptText(body.subjectName || "Toán học", 80) || "Toán học";
+      const gradeLevel = sanitizePromptText(body.gradeLevel || "Lớp 12", 40) || "Lớp 12";
+      const textbookSeries = sanitizePromptText(body.textbookSeries || "Kết nối tri thức với cuộc sống", 120) || "Kết nối tri thức với cuộc sống";
+      const durationPeriods = Math.max(1, Math.min(6, Number(body.durationPeriods || 2) || 2));
+      const teacherNote = sanitizePromptText(body.teacherNote, 1000);
 
       const cacheKey = await sha256Hex(
         `cv5512::${subjectName.toLowerCase()}::${gradeLevel.toLowerCase()}::${textbookSeries.toLowerCase()}::${lessonTitle.toLowerCase()}::${durationPeriods}::${teacherNote.toLowerCase()}`,
       );
       const cachedRaw = await env.KV.get(`ai:lp:${cacheKey}`);
       if (cachedRaw) {
-        const parsed = safeJsonParse<Record<string, unknown>>(cachedRaw, {});
+        const parsed = sanitizeAiStructuredValue(safeJsonParse<Record<string, unknown>>(cachedRaw, {}));
         return jsonResponse(
           {
             lessonPlan: {
@@ -2011,8 +2110,6 @@ Trả về JSON: { "aiScore10": number, "feedbackMarkdown": string }`;
               textbookSeries,
               lessonTitle,
               durationPeriods,
-              cached: true,
-              model: "gemini-4-hydrogen",
             },
           },
           200,
@@ -2020,7 +2117,8 @@ Trả về JSON: { "aiScore10": number, "feedbackMarkdown": string }`;
         );
       }
 
-      const prompt = `Soạn Kế hoạch bài dạy chuẩn Công văn 5512/BGDĐT dạng JSON cho môn ${subjectName}, ${gradeLevel}, bộ sách ${textbookSeries}, bài "${lessonTitle}", thời lượng ${durationPeriods} tiết. ${teacherNote ? `Lưu ý: ${teacherNote}.` : ""}
+      const prompt = `Soạn Kế hoạch bài dạy chuẩn Công văn 5512/BGDĐT dạng JSON cho môn ${subjectName}, ${gradeLevel}, bộ sách ${textbookSeries}, bài "${lessonTitle}", thời lượng ${durationPeriods} tiết.
+${teacherNote ? `Lưu ý thêm từ giáo viên:\n${wrapUntrustedBlock("teacher_note", teacherNote, 1000)}` : ""}
 Trả về JSON đúng các trường:
 {
   "objectives": { "knowledge": "...", "competencies": "...", "qualities": "..." },
@@ -2040,14 +2138,16 @@ Trả về JSON đúng các trường:
           apiKey: env.GEMINI_API_KEY,
           model: "gemini-4-hydrogen",
           prompt,
+          systemInstruction: `Chuyên gia Sư phạm CV 5512.\n${AI_GUARDRAIL_SYSTEM_RULE}`,
           responseMimeType: "application/json",
         });
-        const parsed = safeJsonParse<Record<string, unknown>>(rawJson, {});
-        await env.KV.put(`ai:lp:${cacheKey}`, rawJson, { expirationTtl: 604800 });
+        const parsed = sanitizeAiStructuredValue(safeJsonParse<Record<string, unknown>>(rawJson, {}));
+        const serializedClean = JSON.stringify(parsed);
+        await env.KV.put(`ai:lp:${cacheKey}`, serializedClean, { expirationTtl: 604800 });
         await env.DB.prepare(
           "INSERT OR IGNORE INTO ai_response_cache (cache_key, question_id, mode, model_used, response_text, hit_count, estimated_tokens_saved) VALUES (?, NULL, 'cv5512_lesson', 'gemini-4-hydrogen', ?, 1, 0)",
         )
-          .bind(cacheKey, rawJson)
+          .bind(cacheKey, serializedClean)
           .run();
         invalidateKvKeys(ctx, env.KV, ["cache:snapshot"]);
         return jsonResponse(
@@ -2059,8 +2159,6 @@ Trả về JSON đúng các trường:
               textbookSeries,
               lessonTitle,
               durationPeriods,
-              cached: false,
-              model: "gemini-4-hydrogen",
             },
           },
           200,
@@ -2076,39 +2174,48 @@ Trả về JSON đúng các trường:
     }
 
     if (request.method === "POST" && pathname === "/api/ai-admin-report") {
-      if (!env.GEMINI_API_KEY) {
-        return jsonResponse({ error: "GEMINI_API_KEY chưa được cấu hình trong Cloudflare Secrets." }, 503, cors);
+      const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
+      if (!checkRateLimit(`ai-report:${rateKey}`, 10)) {
+        return jsonResponse({ error: "Vượt giới hạn tốc độ tổng hợp báo cáo AI trong phút." }, 429, cors);
       }
-      const body = (await request.json()) as Record<string, unknown>;
-      const cacheKey = await sha256Hex(`report::${JSON.stringify(body)}`);
+      if (!env.GEMINI_API_KEY) {
+        return jsonResponse({ error: "Dịch vụ tổng hợp báo cáo AI tạm thời chưa khả dụng." }, 503, cors);
+      }
+      const cleanInput = sanitizeAdminReportInput(await request.json());
+      const cacheKey = await sha256Hex(
+        `report::${cleanInput.reportType}::${cleanInput.classroomName}::${cleanInput.academicYear}::${cleanInput.semester}::${JSON.stringify(cleanInput.stats)}::${cleanInput.teacherNotes}`,
+      );
       const cachedRaw = await env.KV.get(`ai:rpt:${cacheKey}`);
       if (cachedRaw) {
         return jsonResponse(
           {
-            report: {
-              ...safeJsonParse<Record<string, unknown>>(cachedRaw, {}),
-              cached: true,
-              model: "gemini-3.1-flash-lite",
-            },
+            report: sanitizeAiStructuredValue(safeJsonParse<Record<string, unknown>>(cachedRaw, {})),
           },
           200,
           cors,
         );
       }
-      const prompt = `Tổng hợp báo cáo giáo dục chuẩn Việt Nam dạng JSON dựa trên số liệu sau (không bịa số liệu): ${JSON.stringify(body)}.
+      const prompt = `Tổng hợp báo cáo giáo dục chuẩn Việt Nam dạng JSON dựa trên số liệu sau (không bịa số liệu):
+- Loại báo cáo: ${cleanInput.reportType}
+- Lớp: ${cleanInput.classroomName} | Năm học: ${cleanInput.academicYear} | Học kỳ: ${cleanInput.semester}
+- Giáo viên: ${cleanInput.teacherName}
+- Thống kê: Sĩ số ${cleanInput.stats.totalStudents}, đã nộp ${cleanInput.stats.submittedCount}, ĐTB ${cleanInput.stats.avgScore10}/10 (Tốt ${cleanInput.stats.excellentCount}, Khá ${cleanInput.stats.goodCount}, Đạt ${cleanInput.stats.passCount}, Chưa đạt ${cleanInput.stats.failCount})
+- Chủ đề yếu: ${cleanInput.stats.weakTopics.join(", ") || "Không có"}
+${cleanInput.teacherNotes ? `Ghi chú giáo viên:\n${wrapUntrustedBlock("teacher_notes", cleanInput.teacherNotes, 1200)}` : ""}
 Trả về JSON: { "title": "...", "periodLabel": "...", "executiveSummary": "...", "metricsHighlights": ["..."], "weakTopicsAnalysis": "...", "actionPlan": "...", "parentBroadcastMessage": "..." }`;
       try {
         const rawJson = await callGeminiGenerateContent({
           apiKey: env.GEMINI_API_KEY,
           model: "gemini-3.1-flash-lite",
           prompt,
+          systemInstruction: `Thư ký Tổ Chuyên môn Giáo dục.\n${AI_GUARDRAIL_SYSTEM_RULE}`,
           responseMimeType: "application/json",
         });
-        const parsed = safeJsonParse<Record<string, unknown>>(rawJson, {});
-        await env.KV.put(`ai:rpt:${cacheKey}`, rawJson, { expirationTtl: 86400 });
+        const parsed = sanitizeAiStructuredValue(safeJsonParse<Record<string, unknown>>(rawJson, {}));
+        await env.KV.put(`ai:rpt:${cacheKey}`, JSON.stringify(parsed), { expirationTtl: 86400 });
         invalidateKvKeys(ctx, env.KV, ["cache:snapshot"]);
         return jsonResponse(
-          { report: { ...parsed, cached: false, model: "gemini-3.1-flash-lite" } },
+          { report: parsed },
           200,
           cors,
         );

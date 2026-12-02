@@ -529,7 +529,11 @@ service cloud.firestore {
         && isValidCanonicalQuestion(incoming(), questionId)
         && incoming().authorId == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().approvalStatus == 'draft' && (!('approvedBy' in incoming()) || incoming().approvedBy == ''))
+        );
       allow update: if isVerifiedUser()
         && isValidId(questionId)
         && isValidCanonicalQuestion(incoming(), questionId)
@@ -541,6 +545,8 @@ service cloud.firestore {
           isAdmin() ||
           (
             existing().authorId == request.auth.uid &&
+            incoming().approvalStatus == 'draft' &&
+            (!('approvedBy' in incoming()) || incoming().approvedBy == '') &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'content', 'options', 'correctOptionId', 'statements',
               'shortAnswerValue', 'explanation', 'structuredExplanation',
