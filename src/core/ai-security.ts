@@ -95,6 +95,70 @@ export function validateAiGradeResult(
   return { aiScore10, feedbackMarkdown };
 }
 
+export interface ValidatedAiPracticeGradeResult {
+  aiScore10: number;
+  agreementSummary: string;
+  praiseMessage: string;
+  encouragementMessage: string;
+  studyNextStep: string;
+  questionHighlights: Array<{
+    index: number;
+    status: "aligned" | "partial_credit" | "needs_review";
+    note: string;
+  }>;
+}
+
+export function validateAiPracticeGradeResult(
+  raw: unknown,
+  fallbackTeacherScore10: number,
+): ValidatedAiPracticeGradeResult {
+  const safeFallback = Math.min(
+    10,
+    Math.max(0, Number.isFinite(fallbackTeacherScore10) ? Number(fallbackTeacherScore10.toFixed(1)) : 0),
+  );
+  if (!raw || typeof raw !== "object") {
+    throw new Error("Phản hồi chấm điểm từ AI không hợp lệ.");
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawScore = Number(obj.aiScore10);
+  if (!Number.isFinite(rawScore)) {
+    throw new Error("AI chưa trả về điểm số hợp lệ.");
+  }
+  const aiScore10 = Math.min(10, Math.max(0, Number(rawScore.toFixed(1))));
+  const agreementSummary = sanitizeAiMarkdownOutput(String(obj.agreementSummary || "")).slice(0, 1200);
+  const praiseMessage = sanitizeAiMarkdownOutput(String(obj.praiseMessage || "")).slice(0, 1600);
+  const encouragementMessage = sanitizeAiMarkdownOutput(String(obj.encouragementMessage || "")).slice(0, 1600);
+  const studyNextStep = sanitizeAiMarkdownOutput(String(obj.studyNextStep || "")).slice(0, 1000);
+
+  if (!praiseMessage && !encouragementMessage) {
+    throw new Error("AI chưa trả về nhận xét khen ngợi và động viên.");
+  }
+
+  const rawHighlights = Array.isArray(obj.questionHighlights) ? obj.questionHighlights.slice(0, 8) : [];
+  const questionHighlights: ValidatedAiPracticeGradeResult["questionHighlights"] = [];
+  for (const item of rawHighlights) {
+    if (!item || typeof item !== "object") continue;
+    const h = item as Record<string, unknown>;
+    const idx = Math.max(1, Math.min(200, Math.round(Number(h.index) || 1)));
+    const rawStatus = String(h.status || "");
+    const status: "aligned" | "partial_credit" | "needs_review" =
+      rawStatus === "partial_credit" || rawStatus === "needs_review" ? rawStatus : "aligned";
+    const note = sanitizeAiMarkdownOutput(String(h.note || "")).slice(0, 500);
+    if (note) {
+      questionHighlights.push({ index: idx, status, note });
+    }
+  }
+
+  return {
+    aiScore10: Number.isFinite(aiScore10) ? aiScore10 : safeFallback,
+    agreementSummary: agreementSummary || "Điểm AI đã được đối chiếu trực tiếp với đáp án chuẩn hóa của thầy cô.",
+    praiseMessage: praiseMessage || "Em đã hoàn thành trọn vẹn bài luyện tập với tinh thần nghiêm túc.",
+    encouragementMessage: encouragementMessage || "Hãy giữ vững nhịp độ luyện tập mỗi ngày để bứt phá điểm số nhé!",
+    studyNextStep,
+    questionHighlights,
+  };
+}
+
 export interface SanitizedAdminReportInput {
   reportType: "to_chuyen_mon_tuan" | "ban_giam_hieu_ky" | "bien_ban_hop_phu_huynh";
   classroomName: string;

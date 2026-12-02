@@ -696,4 +696,74 @@ export function getLibraryExportDownloadUrl(filters?: { subjectId?: string; grad
   return apiUrl(`/api/cf/library/export${qs ? `?${qs}` : ""}`);
 }
 
+export interface PracticeAiGradePayload {
+  examTitle: string;
+  subjectName: string;
+  studentName: string;
+  mode: string;
+  teacherScore10: number;
+  totalQuestions: number;
+  totalPointsEarned: number;
+  partStats: {
+    mcqCorrect: number;
+    mcqTotal: number;
+    tfPoints: number;
+    tfTotal: number;
+    shortCorrect: number;
+    shortTotal: number;
+  };
+  questionsSummary: Array<{
+    index: number;
+    format: "mcq" | "true_false" | "short_answer";
+    topic: string;
+    content: string;
+    studentAnswer: string;
+    teacherKey: string;
+    teacherPoints: number;
+    explanation: string;
+  }>;
+}
+
+export interface PracticeAiGradeApiResponse {
+  aiScore10: number;
+  agreementSummary: string;
+  praiseMessage: string;
+  encouragementMessage: string;
+  studyNextStep?: string;
+  questionHighlights?: Array<{
+    index: number;
+    status: "aligned" | "partial_credit" | "needs_review";
+    note: string;
+  }>;
+}
+
+export async function gradePracticeExamWithAiEdge(
+  payload: PracticeAiGradePayload,
+): Promise<PracticeAiGradeApiResponse> {
+  const res = await fetch(apiUrl("/api/ai-grade-practice"), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: await authHeaders(),
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<PracticeAiGradeApiResponse> & {
+    error?: string;
+  };
+  if (!res.ok || typeof data.aiScore10 !== "number") {
+    throw new Error(
+      res.status === 401
+        ? "Hãy đăng nhập tài khoản Google để kích hoạt chấm điểm & nhận xét động viên từ AI."
+        : data.error || "Không thể chấm điểm đối chiếu với AI lúc này.",
+    );
+  }
+  return {
+    aiScore10: data.aiScore10,
+    agreementSummary: data.agreementSummary || "",
+    praiseMessage: data.praiseMessage || "",
+    encouragementMessage: data.encouragementMessage || "",
+    studyNextStep: data.studyNextStep || "",
+    questionHighlights: Array.isArray(data.questionHighlights) ? data.questionHighlights : [],
+  };
+}
+
 

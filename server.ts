@@ -20,6 +20,7 @@ import {
   sanitizePromptText,
   sanitizeSingleLineHeaderText,
   validateAiGradeResult,
+  validateAiPracticeGradeResult,
   wrapUntrustedBlock,
 } from "./src/core/ai-security";
 
@@ -29,6 +30,21 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === "production";
 const ROOT_ADMIN_EMAIL = "toankhaisangadmin@gmail.com";
+const ROOT_ADMIN_EMAILS = [
+  "toankhaisangadmin@gmail.com",
+  "toankhaisang@gmail.com",
+] as const;
+
+function isRootAdminEmail(email?: string | null): boolean {
+  const normalized = (email || "").trim().toLowerCase();
+  return (ROOT_ADMIN_EMAILS as readonly string[]).includes(normalized);
+}
+
+function isVerifiedRootAdmin(
+  user?: { email?: string | null; emailVerified?: boolean | null } | null,
+): boolean {
+  return Boolean(user && user.emailVerified && isRootAdminEmail(user.email));
+}
 const FIREBASE_PROJECT_ID = process.env.GOOGLE_FIREBASE_PROJECT_ID || "gen-lang-client-0581314937";
 const ALLOWED_UPLOAD_EXTENSIONS = new Set([
   ".png",
@@ -496,8 +512,7 @@ async function startServer() {
   app.get("/api/cf/snapshot", async (req, res) => {
     const tokenCheck = checkLocalAdminToken(req);
     const user = tokenCheck.valid ? null : await verifyBearerUser(req.headers.authorization);
-    const isAdmin =
-      tokenCheck.valid || Boolean(user && user.emailVerified && user.email === ROOT_ADMIN_EMAIL);
+    const isAdmin = tokenCheck.valid || isVerifiedRootAdmin(user);
     if (!isAdmin) {
       res.status(403).json({ error: "Chỉ Quản trị viên mới có quyền xem thông số hệ thống." });
       return;
@@ -531,8 +546,7 @@ async function startServer() {
   app.post("/api/cf/admin/seed-d1", async (req, res) => {
     const tokenCheck = checkLocalAdminToken(req);
     const user = tokenCheck.valid ? null : await verifyBearerUser(req.headers.authorization);
-    const isAdmin =
-      tokenCheck.valid || Boolean(user && user.emailVerified && user.email === ROOT_ADMIN_EMAIL);
+    const isAdmin = tokenCheck.valid || isVerifiedRootAdmin(user);
     if (!isAdmin) {
       res.status(403).json({ error: "Chỉ Quản trị viên đã xác thực mới có quyền đồng bộ dữ liệu." });
       return;
@@ -567,8 +581,7 @@ async function startServer() {
   app.post("/api/cf/admin/mirror-media", async (req, res) => {
     const tokenCheck = checkLocalAdminToken(req);
     const user = tokenCheck.valid ? null : await verifyBearerUser(req.headers.authorization);
-    const isAdmin =
-      tokenCheck.valid || Boolean(user && user.emailVerified && user.email === ROOT_ADMIN_EMAIL);
+    const isAdmin = tokenCheck.valid || isVerifiedRootAdmin(user);
     if (!isAdmin) {
       res.status(403).json({ error: "Chỉ Quản trị viên đã xác thực mới có quyền đồng bộ media." });
       return;
@@ -942,7 +955,7 @@ async function startServer() {
     isAdminTokenOrUser: (req, user) => {
       const check = checkLocalAdminToken(req);
       if (check.configured && check.valid) return true;
-      return Boolean(user && user.emailVerified && user.email === ROOT_ADMIN_EMAIL);
+      return isVerifiedRootAdmin(user);
     },
   });
 
@@ -1015,7 +1028,7 @@ async function startServer() {
       res.status(404).json({ error: "Không tìm thấy phòng học." });
       return;
     }
-    if (target.teacherUid !== user.uid && user.email !== ROOT_ADMIN_EMAIL) {
+    if (target.teacherUid !== user.uid && !isVerifiedRootAdmin(user)) {
       res.status(403).json({ error: "Bạn không có quyền xóa phòng học này." });
       return;
     }
@@ -1135,7 +1148,7 @@ async function startServer() {
       res.json({ ok: true, status: "paid", ...existing });
       return;
     }
-    if (user.emailVerified && user.email === ROOT_ADMIN_EMAIL) {
+    if (isVerifiedRootAdmin(user)) {
       const settled = {
         invoiceId,
         transactionRef: txRef || `ADMIN-VERIFIED-${Date.now().toString().slice(-6)}`,
@@ -1286,7 +1299,7 @@ async function startServer() {
       return;
     }
     const list = (edgeStore.lessonPlans || []).filter(
-      (lp) => lp.authorUid === user.uid || user.email === ROOT_ADMIN_EMAIL,
+      (lp) => lp.authorUid === user.uid || isVerifiedRootAdmin(user),
     );
     res.json({ ok: true, lessonPlans: list });
   });
@@ -1305,7 +1318,7 @@ async function startServer() {
     if (
       existingIdx >= 0 &&
       edgeStore.lessonPlans[existingIdx].authorUid !== user.uid &&
-      user.email !== ROOT_ADMIN_EMAIL
+      !isVerifiedRootAdmin(user)
     ) {
       res.status(403).json({ error: "Bạn không có quyền sửa giáo án này." });
       return;
@@ -1342,7 +1355,7 @@ async function startServer() {
       res.status(404).json({ error: "Không tìm thấy giáo án." });
       return;
     }
-    if (target.authorUid !== user.uid && user.email !== ROOT_ADMIN_EMAIL) {
+    if (target.authorUid !== user.uid && !isVerifiedRootAdmin(user)) {
       res.status(403).json({ error: "Không có quyền xóa giáo án này." });
       return;
     }
@@ -1372,7 +1385,7 @@ async function startServer() {
 
     if (!edgeStore.sharedResources) edgeStore.sharedResources = {};
     const existing = edgeStore.sharedResources[shareSlug];
-    if (existing && existing.authorUid !== user.uid && user.email !== ROOT_ADMIN_EMAIL) {
+    if (existing && existing.authorUid !== user.uid && !isVerifiedRootAdmin(user)) {
       res.status(403).json({ error: "Liên kết chia sẻ này thuộc sở hữu giáo viên khác." });
       return;
     }
@@ -1783,6 +1796,127 @@ Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10), chỉ ra rõ điểm 
       console.error("[/api/ai-grade-submission] Error:", error);
       const message = error instanceof Error ? error.message : "Lỗi AI chấm bài.";
       res.status(500).json({ error: message });
+    }
+  });
+
+  // 3b. Chấm điểm đối chiếu Đáp án Thầy/Cô vs AI + Lời khen & Động viên cho bài luyện tập
+  app.post("/api/ai-grade-practice", async (req, res) => {
+    try {
+      const user = await verifyBearerUser(req.headers.authorization);
+      const rateKey = user?.uid || req.ip || "anon";
+      if (!checkRateLimit(`ai-practice-grade:${rateKey}`, 20)) {
+        res.status(429).json({ error: "Vượt giới hạn tốc độ chấm bài AI trong phút." });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        examTitle?: string;
+        subjectName?: string;
+        studentName?: string;
+        mode?: string;
+        teacherScore10?: number;
+        totalQuestions?: number;
+        totalPointsEarned?: number;
+        partStats?: {
+          mcqCorrect?: number;
+          mcqTotal?: number;
+          tfPoints?: number;
+          tfTotal?: number;
+          shortCorrect?: number;
+          shortTotal?: number;
+        };
+        questionsSummary?: Array<{
+          index: number;
+          format?: string;
+          topic?: string;
+          content: string;
+          studentAnswer: string;
+          teacherKey: string;
+          teacherPoints?: number;
+          explanation?: string;
+        }>;
+      };
+
+      if (!Array.isArray(body.questionsSummary) || body.questionsSummary.length === 0) {
+        res.status(400).json({ error: "Thiếu dữ liệu bài làm để AI chấm điểm." });
+        return;
+      }
+
+      const safeTeacherScore = Math.min(10, Math.max(0, Number(body.teacherScore10 || 0) || 0));
+      const totalQuestions = Math.max(
+        1,
+        Math.min(100, Number(body.totalQuestions || body.questionsSummary.length) || 1),
+      );
+      const summaryItems = body.questionsSummary.slice(0, 30);
+      const formattedItems = summaryItems
+        .map(
+          (item) =>
+            `Câu ${Number(item.index) || 1} [${sanitizePromptText(item.format || "mcq", 20)} | ${sanitizePromptText(item.topic || "Tổng hợp", 100)}]: ${sanitizePromptText(item.content, 650)}\n- Học sinh trả lời: ${wrapUntrustedBlock("student_answer", item.studentAnswer || "Chưa trả lời", 300)}\n- Đáp án chuẩn Thầy/Cô: ${sanitizePromptText(item.teacherKey, 200)} (Điểm quy chuẩn: ${Number(item.teacherPoints || 0)}/1)\n- Lời giải chuẩn: ${sanitizePromptText(item.explanation || "", 450)}`,
+        )
+        .join("\n\n");
+
+      const ps = body.partStats || {};
+      const ai = getGeminiClient();
+      const prompt = `Bạn là Hội đồng Giám khảo AI thân thiện, chuẩn mực của Toán Khai Sáng.
+Hãy thực hiện ĐÁNH GIÁ ĐỘC LẬP bài luyện tập "${sanitizePromptText(body.examTitle, 200)}" (Môn: ${sanitizePromptText(body.subjectName || "Toán học", 80)}, Chế độ: ${sanitizePromptText(body.mode || "topic", 40)}) của học sinh "${sanitizePromptText(body.studentName || "Học viên", 120)}".
+
+THỐNG KÊ CHẤM THEO ĐÁP ÁN CHUẨN HÓA CỦA THẦY/CÔ:
+- Điểm chuẩn hóa Thầy/Cô: ${safeTeacherScore.toFixed(1)}/10 (${Number(body.totalPointsEarned || 0).toFixed(2)}/${totalQuestions} điểm câu)
+- Phần I (MCQ): ${Number(ps.mcqCorrect || 0)}/${Number(ps.mcqTotal || 0)} câu đúng
+- Phần II (Đúng/Sai): ${Number(ps.tfPoints || 0).toFixed(2)}/${Number(ps.tfTotal || 0)} điểm
+- Phần III (Trả lời ngắn): ${Number(ps.shortCorrect || 0)}/${Number(ps.shortTotal || 0)} câu đúng
+
+CHI TIẾT BÀI LÀM (${summaryItems.length}/${totalQuestions} câu):
+${formattedItems}
+
+YÊU CẦU CHẤM ĐIỂM & ĐỐI CHIẾU:
+1. Chấm điểm AI độc lập (aiScore10 từ 0.0 đến 10.0, làm tròn 1 chữ số thập phân) dựa trên tính chính xác từng câu, mức độ hiểu bản chất (ví dụ viết đáp án tương đương như dấu phẩy/dấu chấm hoặc đúng nhiều ý Đúng/Sai). Nếu hoàn toàn khớp quy tắc chấm chuẩn, aiScore10 nên sát hoặc bằng ${safeTeacherScore.toFixed(1)}.
+2. Viết agreementSummary (2-3 câu ngắn gọn tiếng Việt) so sánh kết quả AI chấm với điểm Đáp án chuẩn hóa của Thầy/Cô (${safeTeacherScore.toFixed(1)}/10), chỉ rõ điểm khớp hoặc lý do chênh lệch nhẹ nếu có.
+3. Viết praiseMessage: lời khen ngợi chân thành, cụ thể về những điểm học sinh làm tốt trong bài này.
+4. Viết encouragementMessage: lời động viên ấm áp, truyền cảm hứng tiếp tục cố gắng.
+5. Viết studyNextStep: 1 gợi ý ôn tập trọng tâm tiếp theo.
+6. questionHighlights: tối đa 5 câu tiêu biểu (câu làm sai, câu đúng một phần Đúng/Sai hoặc câu khó làm tốt) với index, status ("aligned" | "partial_credit" | "needs_review"), note ngắn gọn.
+Dùng LaTeX $...$ nếu có công thức toán.`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: prompt,
+        config: {
+          systemInstruction: `Giám khảo AI Toán Khai Sáng. Chấm điểm công tâm, so sánh rõ với đáp án chuẩn thầy cô, luôn kèm lời khen ngợi và động viên tích cực.\n${AI_GUARDRAIL_SYSTEM_RULE}`,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              aiScore10: { type: Type.NUMBER },
+              agreementSummary: { type: Type.STRING },
+              praiseMessage: { type: Type.STRING },
+              encouragementMessage: { type: Type.STRING },
+              studyNextStep: { type: Type.STRING },
+              questionHighlights: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    index: { type: Type.NUMBER },
+                    status: { type: Type.STRING },
+                    note: { type: Type.STRING },
+                  },
+                  required: ["index", "status", "note"],
+                },
+              },
+            },
+            required: ["aiScore10", "agreementSummary", "praiseMessage", "encouragementMessage"],
+          },
+        },
+      });
+
+      const parsed = validateAiPracticeGradeResult(JSON.parse(response.text || "{}"), safeTeacherScore);
+      res.json(parsed);
+    } catch (error) {
+      console.error("[/api/ai-grade-practice] Error:", error);
+      const message = error instanceof Error ? error.message : "Lỗi AI chấm điểm bài luyện tập.";
+      res.status(502).json({ error: message });
     }
   });
 

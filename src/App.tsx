@@ -462,7 +462,19 @@ export default function App() {
   const handleGoogleSignIn = async () => {
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (isRootAdminEmail(cred.user?.email)) {
+        if (!cred.user.emailVerified) {
+          setAuthError(
+            "Tài khoản Google chưa được xác minh email (emailVerified). Vui lòng xác minh email Google trước khi truy cập quyền Quản trị viên.",
+          );
+          setShowAccountModal(true);
+          return;
+        }
+        showToast(
+          `Xác thực Google Auth thành công: Quyền Quản trị viên Gốc (${cred.user.email}) đã được kích hoạt.`,
+        );
+      }
       setShowAccountModal(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Đăng nhập Google chưa thành công.";
@@ -1088,12 +1100,24 @@ export default function App() {
 
             <div className="space-y-4 text-xs">
               {firebaseUser ? (
-                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 space-y-1">
                   <div className="font-extrabold text-sm text-slate-900 dark:text-slate-100">
                     {displayName}
                   </div>
-                  <div className="text-slate-500 dark:text-slate-400">{firebaseUser.email}</div>
-                  <div className="mt-1 font-mono text-[11px] font-bold text-amber-700 dark:text-amber-400">
+                  <div className="flex flex-wrap items-center gap-2 text-slate-500 dark:text-slate-400">
+                    <span>{firebaseUser.email}</span>
+                    {firebaseUser.emailVerified && (
+                      <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                        · Đã xác thực Google Auth
+                      </span>
+                    )}
+                    {isAdmin && (
+                      <span className="font-extrabold text-blue-700 dark:text-blue-400">
+                        · Quản trị viên{isRootAdminEmail(firebaseUser.email) ? " Gốc" : ""}
+                      </span>
+                    )}
+                  </div>
+                  <div className="font-mono text-[11px] font-bold text-amber-700 dark:text-amber-400">
                     Mentor XP: {userProfile?.mentorXp || 0} · Đã giúp: {userProfile?.helpedCount || 0} · Sao:{" "}
                     {summaryStars} · XP: {summaryXp}
                   </div>

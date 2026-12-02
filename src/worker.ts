@@ -19,6 +19,7 @@ import {
   sanitizePromptText,
   sanitizeSingleLineHeaderText,
   validateAiGradeResult,
+  validateAiPracticeGradeResult,
   wrapUntrustedBlock,
 } from "./core/ai-security";
 
@@ -107,6 +108,15 @@ export interface Env {
 // =============================================================================
 
 const ROOT_ADMIN_EMAIL = "toankhaisangadmin@gmail.com";
+const ROOT_ADMIN_EMAILS = [
+  "toankhaisangadmin@gmail.com",
+  "toankhaisang@gmail.com",
+] as const;
+
+function isRootAdminEmail(email?: string | null): boolean {
+  const normalized = (email || "").trim().toLowerCase();
+  return (ROOT_ADMIN_EMAILS as readonly string[]).includes(normalized);
+}
 const DEFAULT_FIREBASE_PROJECT_ID = "gen-lang-client-0581314937";
 const FIREBASE_JWKS_URL =
   "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
@@ -442,7 +452,7 @@ async function isAdminAuthorized(env: Env, authCtx: AuthContext): Promise<boolea
   if (authCtx.isAdminToken) return true;
   const user = authCtx.firebaseUser;
   if (!user || !user.emailVerified) return false;
-  if (user.email === ROOT_ADMIN_EMAIL) return true;
+  if (isRootAdminEmail(user.email)) return true;
   const row = await env.DB.prepare("SELECT is_admin FROM users WHERE uid = ?")
     .bind(user.uid)
     .first<{ is_admin: number }>();
@@ -679,6 +689,7 @@ async function callGeminiGenerateContent(params: {
   systemInstruction?: string;
   contents?: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }>;
   responseMimeType?: "application/json" | "text/plain";
+  responseSchema?: Record<string, unknown>;
 }): Promise<string> {
   const body: Record<string, unknown> = {
     contents: params.contents || [{ role: "user", parts: [{ text: params.prompt }] }],
@@ -686,8 +697,11 @@ async function callGeminiGenerateContent(params: {
   if (params.systemInstruction) {
     body.systemInstruction = { parts: [{ text: params.systemInstruction }] };
   }
-  if (params.responseMimeType) {
-    body.generationConfig = { responseMimeType: params.responseMimeType };
+  if (params.responseMimeType || params.responseSchema) {
+    const genCfg: Record<string, unknown> = {};
+    if (params.responseMimeType) genCfg.responseMimeType = params.responseMimeType;
+    if (params.responseSchema) genCfg.responseSchema = params.responseSchema;
+    body.generationConfig = genCfg;
   }
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(params.model)}:generateContent`,
@@ -696,6 +710,7 @@ async function callGeminiGenerateContent(params: {
       headers: {
         "Content-Type": "application/json",
         "x-goog-api-key": params.apiKey,
+        "User-Agent": "aistudio-build",
       },
       body: JSON.stringify(body),
     },
@@ -2129,6 +2144,119 @@ Trả về JSON: { "aiScore10": number, "feedbackMarkdown": string }`;
       } catch (err) {
         return jsonResponse(
           { error: err instanceof Error ? err.message : "Lỗi AI chấm bài." },
+          502,
+          cors,
+        );
+      }
+    }
+
+    if (request.method === "POST" && pathname === "/api/ai-grade-practice") {
+      const rateKey = user?.uid || request.headers.get("CF-Connecting-IP") || "anon";
+      if (!checkRateLimit(`ai-practice-grade:${rateKey}`, 20)) {
+        return jsonResponse({ error: "Vượt giới hạn tốc độ chấm bài AI trong phút." }, 429, cors);
+      }
+      if (!env.GEMINI_API_KEY) {
+        return jsonResponse({ error: "Dịch vụ chấm bài AI tạm thời chưa khả dụng." }, 503, cors);
+      }
+      const body = (await request.json()) as {
+        examTitle?: string;
+        subjectName?: string;
+        studentName?: string;
+        mode?: string;
+        teacherScore10?: number;
+        totalQuestions?: number;
+        totalPointsEarned?: number;
+        partStats?: {
+          mcqCorrect?: number;
+          mcqTotal?: number;
+          tfPoints?: number;
+          tfTotal?: number;
+          shortCorrect?: number;
+          shortTotal?: number;
+        };
+        questionsSummary?: Array<{
+          index: number;
+          format?: string;
+          topic?: string;
+          content: string;
+          studentAnswer: string;
+          teacherKey: string;
+          teacherPoints?: number;
+          explanation?: string;
+        }>;
+      };
+      if (!Array.isArray(body.questionsSummary) || body.questionsSummary.length === 0) {
+        return jsonResponse({ error: "Thiếu dữ liệu bài làm để AI chấm điểm." }, 400, cors);
+      }
+
+      const safeTeacherScore = Math.min(10, Math.max(0, Number(body.teacherScore10 || 0) || 0));
+      const totalQuestions = Math.max(1, Math.min(100, Number(body.totalQuestions || body.questionsSummary.length) || 1));
+      const summaryItems = body.questionsSummary.slice(0, 30);
+      const formattedItems = summaryItems
+        .map(
+          (item) =>
+            `Câu ${Number(item.index) || 1} [${sanitizePromptText(item.format || "mcq", 20)} | ${sanitizePromptText(item.topic || "Tổng hợp", 100)}]: ${sanitizePromptText(item.content, 650)}\n- Học sinh trả lời: ${wrapUntrustedBlock("student_answer", item.studentAnswer || "Chưa trả lời", 300)}\n- Đáp án chuẩn Thầy/Cô: ${sanitizePromptText(item.teacherKey, 200)} (Điểm quy chuẩn: ${Number(item.teacherPoints || 0)}/1)\n- Lời giải chuẩn: ${sanitizePromptText(item.explanation || "", 450)}`,
+        )
+        .join("\n\n");
+
+      const ps = body.partStats || {};
+      const prompt = `Bạn là Hội đồng Giám khảo AI thân thiện, chuẩn mực của Toán Khai Sáng.
+Hãy thực hiện ĐÁNH GIÁ ĐỘC LẬP bài luyện tập "${sanitizePromptText(body.examTitle, 200)}" (Môn: ${sanitizePromptText(body.subjectName || "Toán học", 80)}, Chế độ: ${sanitizePromptText(body.mode || "topic", 40)}) của học sinh "${sanitizePromptText(body.studentName || "Học viên", 120)}".
+
+THỐNG KÊ CHẤM THEO ĐÁP ÁN CHUẨN HÓA CỦA THẦY/CÔ:
+- Điểm chuẩn hóa Thầy/Cô: ${safeTeacherScore.toFixed(1)}/10 (${Number(body.totalPointsEarned || 0).toFixed(2)}/${totalQuestions} điểm câu)
+- Phần I (MCQ): ${Number(ps.mcqCorrect || 0)}/${Number(ps.mcqTotal || 0)} câu đúng
+- Phần II (Đúng/Sai): ${Number(ps.tfPoints || 0).toFixed(2)}/${Number(ps.tfTotal || 0)} điểm
+- Phần III (Trả lời ngắn): ${Number(ps.shortCorrect || 0)}/${Number(ps.shortTotal || 0)} câu đúng
+
+CHI TIẾT BÀI LÀM (${summaryItems.length}/${totalQuestions} câu):
+${formattedItems}
+
+YÊU CẦU CHẤM ĐIỂM & ĐỐI CHIẾU:
+1. Chấm điểm AI độc lập (aiScore10 từ 0.0 đến 10.0, làm tròn 1 chữ số thập phân) dựa trên tính chính xác từng câu, mức độ hiểu bản chất (ví dụ viết đáp án tương đương như dấu phẩy/dấu chấm hoặc đúng nhiều ý Đúng/Sai). Nếu hoàn toàn khớp quy tắc chấm chuẩn, aiScore10 nên sát hoặc bằng ${safeTeacherScore.toFixed(1)}.
+2. Viết agreementSummary (2-3 câu ngắn gọn tiếng Việt) so sánh kết quả AI chấm với điểm Đáp án chuẩn hóa của Thầy/Cô (${safeTeacherScore.toFixed(1)}/10), chỉ rõ điểm khớp hoặc lý do chênh lệch nhẹ nếu có.
+3. Viết praiseMessage: lời khen ngợi chân thành, cụ thể về những điểm học sinh làm tốt trong bài này.
+4. Viết encouragementMessage: lời động viên ấm áp, truyền cảm hứng tiếp tục cố gắng.
+5. Viết studyNextStep: 1 gợi ý ôn tập trọng tâm tiếp theo.
+6. questionHighlights: tối đa 5 câu tiêu biểu (câu làm sai, câu đúng một phần Đúng/Sai hoặc câu khó làm tốt) với index, status ("aligned" | "partial_credit" | "needs_review"), note ngắn gọn.
+Dùng LaTeX $...$ nếu có công thức toán.`;
+
+      try {
+        const rawJson = await callGeminiGenerateContent({
+          apiKey: env.GEMINI_API_KEY,
+          model: "gemini-4-hydrogen",
+          prompt,
+          systemInstruction: `Giám khảo AI Toán Khai Sáng. Chấm điểm công tâm, so sánh rõ với đáp án chuẩn thầy cô, luôn kèm lời khen ngợi và động viên tích cực.\n${AI_GUARDRAIL_SYSTEM_RULE}`,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: "OBJECT",
+            properties: {
+              aiScore10: { type: "NUMBER" },
+              agreementSummary: { type: "STRING" },
+              praiseMessage: { type: "STRING" },
+              encouragementMessage: { type: "STRING" },
+              studyNextStep: { type: "STRING" },
+              questionHighlights: {
+                type: "ARRAY",
+                items: {
+                  type: "OBJECT",
+                  properties: {
+                    index: { type: "NUMBER" },
+                    status: { type: "STRING" },
+                    note: { type: "STRING" },
+                  },
+                  required: ["index", "status", "note"],
+                },
+              },
+            },
+            required: ["aiScore10", "agreementSummary", "praiseMessage", "encouragementMessage"],
+          },
+        });
+        const validated = validateAiPracticeGradeResult(safeJsonParse(rawJson, null), safeTeacherScore);
+        return jsonResponse(validated, 200, cors);
+      } catch (err) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : "Lỗi AI chấm điểm bài luyện tập." },
           502,
           cors,
         );

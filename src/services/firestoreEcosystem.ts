@@ -42,6 +42,10 @@ import type {
 } from "../modules/vinatest/vinatest-types";
 
 export const ROOT_ADMIN_EMAIL = "toankhaisangadmin@gmail.com";
+export const ROOT_ADMIN_EMAILS = [
+  "toankhaisangadmin@gmail.com",
+  "toankhaisang@gmail.com",
+] as const;
 
 function isFirestoreOfflineError(err: unknown): boolean {
   const code = (err as { code?: string })?.code || "";
@@ -1187,7 +1191,14 @@ export interface AdminActorContext {
 }
 
 export function isRootAdminEmail(email?: string | null): boolean {
-  return (email || "").trim().toLowerCase() === ROOT_ADMIN_EMAIL;
+  const normalized = (email || "").trim().toLowerCase();
+  return (ROOT_ADMIN_EMAILS as readonly string[]).includes(normalized);
+}
+
+export function isVerifiedRootAdmin(
+  user?: { email?: string | null; emailVerified?: boolean | null } | null,
+): boolean {
+  return Boolean(user?.emailVerified && isRootAdminEmail(user?.email));
 }
 
 export function subscribeAdminRecord(

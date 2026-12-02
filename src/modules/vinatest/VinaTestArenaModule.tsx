@@ -20,6 +20,8 @@ import {
   Keyboard,
   NotebookPen,
   Play,
+  RefreshCw,
+  Scale,
   Send,
   ShieldAlert,
   Snowflake,
@@ -33,6 +35,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  gradePracticeExamWithAiEdge,
   previewOrCommitLibraryImportEdge,
   queryLibraryQuestionsEdge,
 } from "../../adapters/cloudflareEdgeClient";
@@ -57,6 +60,7 @@ import type {
   ExamAttemptRecord,
   MultipleChoiceQuestion,
   PersistedUserDatabase,
+  PracticeAiGradeResult,
   PracticeExecutionMode,
   QuestionKind,
   StreakDayRecord,
@@ -112,6 +116,36 @@ export interface ToanKhaiSangArenaProps {
 interface AiChatMessage {
   role: "user" | "assistant";
   text: string;
+}
+
+interface SubmissionDualGradeSnapshot {
+  attemptId: string;
+  examTitle: string;
+  subjectName: string;
+  mode: string;
+  teacherScore10: number;
+  totalQuestions: number;
+  totalPointsEarned: number;
+  starsEarned: number;
+  xpEarned: number;
+  partStats: {
+    mcqCorrect: number;
+    mcqTotal: number;
+    tfPoints: number;
+    tfTotal: number;
+    shortCorrect: number;
+    shortTotal: number;
+  };
+  questionsSummary: Array<{
+    index: number;
+    format: "mcq" | "true_false" | "short_answer";
+    topic: string;
+    content: string;
+    studentAnswer: string;
+    teacherKey: string;
+    teacherPoints: number;
+    explanation: string;
+  }>;
 }
 
 function buildDefaultWeeklyDays(): StreakDayRecord[] {
@@ -224,6 +258,8 @@ export default function ToanKhaiSangArenaModule({
   const [flaggedQuestionIds, setFlaggedQuestionIds] = useState<Record<string, boolean>>({});
   const [isSubmitted, setIsSubmitted] = useState<boolean>(false);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
+  const [submissionReport, setSubmissionReport] = useState<SubmissionDualGradeSnapshot | null>(null);
+  const [practiceAiGrade, setPracticeAiGrade] = useState<PracticeAiGradeResult>({ status: "idle" });
 
   // Socratic RAG AI Tutor chat state per question
   const [aiChats, setAiChats] = useState<Record<string, AiChatMessage[]>>({});
@@ -583,6 +619,8 @@ export default function ToanKhaiSangArenaModule({
     setCheckedQuestionIds({});
     setFlaggedQuestionIds({});
     setIsSubmitted(false);
+    setSubmissionReport(null);
+    setPracticeAiGrade({ status: "idle" });
     setExecutionMode(execMode);
     setSelectedMode(mode);
     setSessionTitle(customTitle || "");
@@ -601,6 +639,8 @@ export default function ToanKhaiSangArenaModule({
     setCheckedQuestionIds({});
     setFlaggedQuestionIds({});
     setIsSubmitted(false);
+    setSubmissionReport(null);
+    setPracticeAiGrade({ status: "idle" });
     setExecutionMode("chill_step");
     setSelectedMode("topic");
     setSessionTitle(externalCustomExam.title);
@@ -627,12 +667,108 @@ export default function ToanKhaiSangArenaModule({
     return userAnswers[q.id] === q.correctOptionId ? 1.0 : 0;
   }
 
+  function getTeacherCanonicalAnswerText(q: MultipleChoiceQuestion): string {
+    const fmt = q.format || "mcq";
+    if (fmt === "short_answer") return q.shortAnswerValue || "(Chưa có đáp số chuẩn)";
+    if (fmt === "true_false" && q.statements) {
+      return q.statements
+        .map((st) => `${st.id}) ${st.isTrue ? "Đúng" : "Sai"}`)
+        .join(", ");
+    }
+    return q.correctOptionId || "(Chưa có đáp án)";
+  }
+
+  async function runAiPracticeGrading(snapshot: SubmissionDualGradeSnapshot) {
+    setPracticeAiGrade({ status: "loading" });
+    try {
+      const aiRes = await gradePracticeExamWithAiEdge({
+        examTitle: snapshot.examTitle,
+        subjectName: snapshot.subjectName,
+        studentName: displayName,
+        mode: snapshot.mode,
+        teacherScore10: snapshot.teacherScore10,
+        totalQuestions: snapshot.totalQuestions,
+        totalPointsEarned: snapshot.totalPointsEarned,
+        partStats: snapshot.partStats,
+        questionsSummary: snapshot.questionsSummary,
+      });
+
+      const gradedAt = new Date().toLocaleTimeString("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      setPracticeAiGrade({
+        status: "ready",
+        aiScore10: aiRes.aiScore10,
+        agreementSummary: aiRes.agreementSummary,
+        praiseMessage: aiRes.praiseMessage,
+        encouragementMessage: aiRes.encouragementMessage,
+        studyNextStep: aiRes.studyNextStep,
+        questionHighlights: aiRes.questionHighlights,
+        gradedAt,
+      });
+      setHistory((prev) =>
+        prev.map((item) =>
+          item.id === snapshot.attemptId
+            ? {
+                ...item,
+                teacherScore10: snapshot.teacherScore10,
+                aiScore10: aiRes.aiScore10,
+                aiAgreementSummary: aiRes.agreementSummary,
+                aiPraiseMessage: aiRes.praiseMessage,
+                aiEncouragementMessage: aiRes.encouragementMessage,
+              }
+            : item,
+        ),
+      );
+    } catch (err) {
+      setPracticeAiGrade({
+        status: "error",
+        error:
+          err instanceof Error
+            ? err.message
+            : "Không thể chấm điểm & nhận xét đối chiếu bằng AI lúc này.",
+      });
+    }
+  }
+
   function submitSession() {
     if (activeQuestions.length === 0 || isSubmitted) return;
     let totalPointsEarned = 0;
-    for (const q of activeQuestions) {
-      totalPointsEarned += scoreQuestion(q);
-    }
+    let mcqCorrect = 0;
+    let mcqTotal = 0;
+    let tfPoints = 0;
+    let tfTotal = 0;
+    let shortCorrect = 0;
+    let shortTotal = 0;
+
+    const questionsSummary = activeQuestions.map((q, idx) => {
+      const pts = scoreQuestion(q);
+      totalPointsEarned += pts;
+      const fmt = (q.format || "mcq") as "mcq" | "true_false" | "short_answer";
+      if (fmt === "true_false") {
+        tfTotal += 1;
+        tfPoints += pts;
+      } else if (fmt === "short_answer") {
+        shortTotal += 1;
+        if (pts >= 1) shortCorrect += 1;
+      } else {
+        mcqTotal += 1;
+        if (pts >= 1) mcqCorrect += 1;
+      }
+      return {
+        index: idx + 1,
+        format: fmt,
+        topic: q.questionCategory || q.topic || q.chapter || currentSubject.name,
+        content: q.content,
+        studentAnswer: getStudentAnswerText(q) || "Chưa trả lời",
+        teacherKey: getTeacherCanonicalAnswerText(q),
+        teacherPoints: pts,
+        explanation:
+          q.structuredExplanation?.stepByStep || q.explanation || "",
+      };
+    });
+
     const score10 = Number(((totalPointsEarned / activeQuestions.length) * 10).toFixed(1));
     let earned = 0;
     if (selectedMode === "pvp_battle") {
@@ -647,27 +783,53 @@ export default function ToanKhaiSangArenaModule({
     }
 
     const earnedXp = Math.max(15, Math.round(score10 * 12));
+    const attemptId = `att-${Date.now()}`;
+    const resolvedTitle =
+      sessionTitle ||
+      (selectedMode === "pvp_battle"
+        ? `Thách đấu 5 câu (${currentSubject.name})`
+        : selectedMode === "mock_exam"
+          ? `Thi thử THPT 2026 (${currentSubject.name})`
+          : `Luyện chuyên đề (${currentSubject.name})`);
+
     setStars((prev) => prev + earned);
     setXp((prev) => prev + earnedXp);
     setIsSubmitted(true);
     recordTodayStreakActivity();
 
+    const snapshot: SubmissionDualGradeSnapshot = {
+      attemptId,
+      examTitle: resolvedTitle,
+      subjectName: currentSubject.name,
+      mode: selectedMode === "overview" ? "topic" : selectedMode,
+      teacherScore10: score10,
+      totalQuestions: activeQuestions.length,
+      totalPointsEarned: Math.round(totalPointsEarned * 100) / 100,
+      starsEarned: earned,
+      xpEarned: earnedXp,
+      partStats: {
+        mcqCorrect,
+        mcqTotal,
+        tfPoints: Math.round(tfPoints * 100) / 100,
+        tfTotal,
+        shortCorrect,
+        shortTotal,
+      },
+      questionsSummary,
+    };
+    setSubmissionReport(snapshot);
+
     setHistory((prev) => [
       {
-        id: `att-${Date.now()}`,
+        id: attemptId,
         mode: selectedMode === "overview" ? "topic" : selectedMode,
         executionMode,
-        title:
-          sessionTitle ||
-          (selectedMode === "pvp_battle"
-            ? `Thách đấu 5 câu (${currentSubject.name})`
-            : selectedMode === "mock_exam"
-              ? `Thi thử THPT 2026 (${currentSubject.name})`
-              : `Luyện chuyên đề (${currentSubject.name})`),
+        title: resolvedTitle,
         subjectId: currentSubject.id,
         totalQuestions: activeQuestions.length,
         correctCount: Math.round(totalPointsEarned * 10) / 10,
         score10,
+        teacherScore10: score10,
         starsEarned: earned,
         xpEarned: earnedXp,
         durationSeconds:
@@ -680,6 +842,8 @@ export default function ToanKhaiSangArenaModule({
       },
       ...prev,
     ]);
+
+    void runAiPracticeGrading(snapshot);
   }
 
   function handleReportQuestionError(questionId: string) {
@@ -1874,6 +2038,214 @@ export default function ToanKhaiSangArenaModule({
             <MultimediaWhiteboard onClose={() => setShowWhiteboard(false)} />
           )}
 
+          {/* Dual-Grading Comparison Panel (Teacher Standardized Key vs AI + Praise & Encouragement) */}
+          {isSubmitted && submissionReport && (
+            <section
+              aria-live="polite"
+              className="rounded-2xl border border-blue-200 dark:border-blue-800 bg-gradient-to-br from-slate-50 via-white to-blue-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-blue-950/30 p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-blue-700 dark:text-blue-400">
+                    <Scale className="h-4 w-4" />
+                    <span>Kết quả nộp bài · Đối chiếu chấm điểm 2 chiều</span>
+                  </div>
+                  <h4 className="text-base md:text-lg font-extrabold text-slate-900 dark:text-slate-100">
+                    {submissionReport.examTitle}
+                  </h4>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
+                  <span className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 px-3 py-1.5 font-extrabold text-amber-900 dark:text-amber-200">
+                    +{submissionReport.starsEarned} Sao
+                  </span>
+                  <span className="rounded-xl border border-indigo-200 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 px-3 py-1.5 font-extrabold text-indigo-900 dark:text-indigo-200">
+                    +{submissionReport.xpEarned} XP
+                  </span>
+                </div>
+              </div>
+
+              {/* Side-by-Side Score Comparison Cards */}
+              <div className="grid gap-4 md:grid-cols-2">
+                {/* 1. Teacher Standardized Answer Key Score */}
+                <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900/90 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase text-emerald-800 dark:text-emerald-300">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                      <span>1. Chấm theo Đáp án Chuẩn Thầy/Cô</span>
+                    </span>
+                    <span className="text-[11px] font-bold font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {submissionReport.totalPointsEarned}/{submissionReport.totalQuestions} điểm câu
+                    </span>
+                  </div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-3xl font-extrabold font-mono tabular-nums text-emerald-700 dark:text-emerald-300">
+                      {submissionReport.teacherScore10.toFixed(1)}
+                    </span>
+                    <span className="text-sm font-bold text-slate-500 dark:text-slate-400">/ 10 điểm</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 border-t border-slate-100 dark:border-slate-800 pt-2.5 text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                    <div>
+                      <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">Phần I (MCQ)</div>
+                      <div className="font-extrabold">
+                        {submissionReport.partStats.mcqCorrect}/{submissionReport.partStats.mcqTotal} câu
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">Phần II (Đ/S)</div>
+                      <div className="font-extrabold">
+                        {submissionReport.partStats.tfPoints}/{submissionReport.partStats.tfTotal} đ
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">Phần III (TLN)</div>
+                      <div className="font-extrabold">
+                        {submissionReport.partStats.shortCorrect}/{submissionReport.partStats.shortTotal} câu
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. AI Independent Grading & Comparison */}
+                <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900/90 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase text-indigo-800 dark:text-indigo-300">
+                      <Bot className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                      <span>2. Chấm điểm &amp; Đối chiếu theo AI</span>
+                    </span>
+                    {practiceAiGrade.status === "ready" &&
+                      typeof practiceAiGrade.aiScore10 === "number" && (
+                        <span className="text-[11px] font-extrabold font-mono tabular-nums text-indigo-700 dark:text-indigo-300">
+                          {Math.abs(practiceAiGrade.aiScore10 - submissionReport.teacherScore10) < 0.05
+                            ? "Khớp 100% đáp án Thầy/Cô"
+                            : `Chênh lệch ${
+                                practiceAiGrade.aiScore10 - submissionReport.teacherScore10 > 0 ? "+" : ""
+                              }${(practiceAiGrade.aiScore10 - submissionReport.teacherScore10).toFixed(1)}đ`}
+                        </span>
+                      )}
+                  </div>
+
+                  {practiceAiGrade.status === "loading" && (
+                    <div className="space-y-2 py-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-indigo-700 dark:text-indigo-300 animate-pulse">
+                        <Sparkles className="h-4 w-4" />
+                        <span>AI đang đọc bài làm, đối chiếu với đáp án chuẩn và soạn lời động viên...</span>
+                      </div>
+                      <div className="h-3 w-3/4 rounded bg-indigo-100 dark:bg-indigo-950/60 animate-pulse" />
+                      <div className="h-3 w-1/2 rounded bg-indigo-100 dark:bg-indigo-950/60 animate-pulse" />
+                    </div>
+                  )}
+
+                  {practiceAiGrade.status === "error" && (
+                    <div className="space-y-2.5 text-xs">
+                      <p className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-2.5 font-semibold text-red-800 dark:text-red-200">
+                        {practiceAiGrade.error}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void runAiPracticeGrading(submissionReport)}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-indigo-700 cursor-pointer"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>Chấm lại bằng AI</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {practiceAiGrade.status === "ready" &&
+                    typeof practiceAiGrade.aiScore10 === "number" && (
+                      <>
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-3xl font-extrabold font-mono tabular-nums text-indigo-700 dark:text-indigo-300">
+                            {practiceAiGrade.aiScore10.toFixed(1)}
+                          </span>
+                          <span className="text-sm font-bold text-slate-500 dark:text-slate-400">
+                            / 10 điểm
+                          </span>
+                        </div>
+                        <p className="border-t border-slate-100 dark:border-slate-800 pt-2.5 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                          <MathRenderer text={practiceAiGrade.agreementSummary || ""} />
+                        </p>
+                      </>
+                    )}
+                </div>
+              </div>
+
+              {/* Praise & Encouragement Cards from AI */}
+              {practiceAiGrade.status === "ready" && (
+                <div className="space-y-3">
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-emerald-800 dark:text-emerald-300">
+                        <Award className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                        <span>Lời khen ngợi dành cho bạn</span>
+                      </div>
+                      <div className="text-xs md:text-sm text-emerald-950 dark:text-emerald-100 leading-relaxed">
+                        <MathRenderer text={practiceAiGrade.praiseMessage || ""} />
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-4 space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-amber-900 dark:text-amber-300">
+                        <HandHelping className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                        <span>Động viên &amp; Lộ trình bứt phá</span>
+                      </div>
+                      <div className="text-xs md:text-sm text-amber-950 dark:text-amber-100 leading-relaxed">
+                        <MathRenderer text={practiceAiGrade.encouragementMessage || ""} />
+                      </div>
+                      {practiceAiGrade.studyNextStep && (
+                        <div className="mt-2 border-t border-amber-200/80 dark:border-amber-800 pt-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                          <strong>Bước tiếp theo:</strong>{" "}
+                          <MathRenderer text={practiceAiGrade.studyNextStep} />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {practiceAiGrade.questionHighlights &&
+                    practiceAiGrade.questionHighlights.length > 0 && (
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/90 p-3.5 space-y-2">
+                        <div className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
+                          Đối chiếu nhanh các câu đáng chú ý:
+                        </div>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {practiceAiGrade.questionHighlights.map((hl, hIdx) => (
+                            <div
+                              key={`${hl.index}-${hIdx}`}
+                              className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-2.5 text-xs"
+                            >
+                              <div className="flex items-center justify-between gap-2 font-extrabold">
+                                <span className="font-mono text-blue-700 dark:text-blue-300">
+                                  Câu {hl.index}
+                                </span>
+                                <span
+                                  className={
+                                    hl.status === "aligned"
+                                      ? "text-emerald-700 dark:text-emerald-300"
+                                      : hl.status === "partial_credit"
+                                        ? "text-amber-700 dark:text-amber-300"
+                                        : "text-red-700 dark:text-red-300"
+                                  }
+                                >
+                                  {hl.status === "aligned"
+                                    ? "Làm chắc"
+                                    : hl.status === "partial_credit"
+                                      ? "Đạt điểm thành phần"
+                                      : "Cần ôn lại"}
+                                </span>
+                              </div>
+                              <div className="mt-1 text-slate-700 dark:text-slate-300 leading-relaxed">
+                                <MathRenderer text={hl.note} />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* 12-Col Zen CBT Layout: 9-Col Questions + 3-Col Sticky Question Navigator Grid */}
           <div className="grid gap-5 lg:grid-cols-12 items-start">
             <div className="lg:col-span-9 space-y-4">
@@ -2765,27 +3137,50 @@ export default function ToanKhaiSangArenaModule({
               {history.map((h) => (
                 <div
                   key={h.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3.5 text-xs"
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 text-xs space-y-2"
                 >
-                  <div>
-                    <div className="font-extrabold text-slate-900">{h.title}</div>
-                    <div className="text-slate-500">
-                      Thời gian: {h.completedAt} · Đạt {h.correctCount}/{h.totalQuestions} điểm câu
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-extrabold text-slate-900 dark:text-slate-100">{h.title}</div>
+                      <div className="text-slate-500 dark:text-slate-400">
+                        Thời gian: {h.completedAt} · Đạt {h.correctCount}/{h.totalQuestions} điểm câu
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+                      <span className="rounded-lg bg-emerald-50 dark:bg-emerald-950/60 px-3 py-1 font-extrabold text-emerald-800 dark:text-emerald-200">
+                        Thầy/Cô: {(h.teacherScore10 ?? h.score10).toFixed(1)}/10
+                      </span>
+                      {typeof h.aiScore10 === "number" && (
+                        <span className="rounded-lg bg-indigo-50 dark:bg-indigo-950/60 px-3 py-1 font-extrabold text-indigo-800 dark:text-indigo-200">
+                          AI: {h.aiScore10.toFixed(1)}/10
+                        </span>
+                      )}
+                      <span className="rounded-lg bg-amber-100 dark:bg-amber-950/60 px-3 py-1 font-extrabold text-amber-900 dark:text-amber-200">
+                        +{h.starsEarned} sao
+                      </span>
+                      {h.xpEarned && (
+                        <span className="rounded-lg bg-blue-50 dark:bg-blue-950/60 px-2.5 py-1 font-bold text-blue-800 dark:text-blue-200">
+                          +{h.xpEarned} XP
+                        </span>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-lg bg-blue-50 px-3 py-1 font-extrabold text-blue-800 font-mono">
-                      Điểm: {h.score10} / 10
-                    </span>
-                    <span className="rounded-lg bg-amber-100 px-3 py-1 font-extrabold text-amber-900 font-mono">
-                      +{h.starsEarned} sao
-                    </span>
-                    {h.xpEarned && (
-                      <span className="rounded-lg bg-indigo-50 px-2.5 py-1 font-bold text-indigo-800 font-mono">
-                        +{h.xpEarned} XP
-                      </span>
-                    )}
-                  </div>
+                  {(h.aiPraiseMessage || h.aiEncouragementMessage) && (
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-2.5 text-[11px] text-slate-700 dark:text-slate-300 space-y-1">
+                      {h.aiPraiseMessage && (
+                        <div>
+                          <strong className="text-emerald-700 dark:text-emerald-300">Lời khen AI: </strong>
+                          {h.aiPraiseMessage}
+                        </div>
+                      )}
+                      {h.aiEncouragementMessage && (
+                        <div>
+                          <strong className="text-amber-700 dark:text-amber-300">Động viên: </strong>
+                          {h.aiEncouragementMessage}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

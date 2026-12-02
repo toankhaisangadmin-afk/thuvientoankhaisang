@@ -200,6 +200,22 @@ export interface ClassroomItem {
   discussions: ClassroomDiscussion[];
 }
 
+export interface PracticeAiGradeResult {
+  status: "idle" | "loading" | "ready" | "error";
+  aiScore10?: number;
+  agreementSummary?: string;
+  praiseMessage?: string;
+  encouragementMessage?: string;
+  studyNextStep?: string;
+  questionHighlights?: Array<{
+    index: number;
+    status: "aligned" | "partial_credit" | "needs_review";
+    note: string;
+  }>;
+  gradedAt?: string;
+  error?: string;
+}
+
 export interface ExamAttemptRecord {
   id: string;
   mode: "topic" | "mock_exam" | "pvp_battle" | "class_exam";
@@ -209,6 +225,11 @@ export interface ExamAttemptRecord {
   totalQuestions: number;
   correctCount: number;
   score10: number;
+  teacherScore10?: number;
+  aiScore10?: number;
+  aiAgreementSummary?: string;
+  aiPraiseMessage?: string;
+  aiEncouragementMessage?: string;
   starsEarned: number;
   xpEarned?: number;
   durationSeconds: number;
