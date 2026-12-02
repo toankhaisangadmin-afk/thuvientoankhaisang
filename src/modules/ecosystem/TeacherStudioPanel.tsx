@@ -992,7 +992,7 @@ export const TeacherStudioPanel: React.FC<TeacherStudioPanelProps> = ({
         ? `${gcSelectedStudentIds.length} học sinh đã chọn`
         : "Toàn bộ học sinh trong lớp";
     const originUrl = typeof window !== "undefined" ? window.location.origin : "https://toankhaisang.app";
-    const attachUrl = gcAttachFormUrl.trim() || `${originUrl}/?embed=azota_exam`;
+    const attachUrl = gcAttachFormUrl.trim() || `${originUrl}/?embed=eureka_exam`;
 
     setPendingWorkspaceConfirm({
       title: "Xác nhận Phát đề lên Google Classroom",

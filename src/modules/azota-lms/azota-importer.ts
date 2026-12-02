@@ -14,49 +14,30 @@ import type {
   AzotaStudentSubmission,
   AzotaTrueFalseScoreScale,
 } from "./azota-types";
-import rawSeedData from "./azota-seed-data.json";
+import {
+  createEmptyEurekaDatabase,
+  DEFAULT_EUREKA_TRUE_FALSE_SCALE,
+  loadEurekaLocalDatabase,
+  saveEurekaLocalDatabase,
+} from "../eureka-lms/eureka-repository";
 
-export const AZOTA_LOCAL_STORAGE_KEY = "toankhaisang_azota_lms_local_db_v1";
+export const AZOTA_LOCAL_STORAGE_KEY = "toankhaisang_eureka_lms_local_db_v1";
 
-export const DEFAULT_TRUE_FALSE_SCORE_SCALE: AzotaTrueFalseScoreScale = {
-  correct1Point: 0.1,
-  correct2Point: 0.25,
-  correct3Point: 0.5,
-  correct4Point: 1.0,
-};
+export const DEFAULT_TRUE_FALSE_SCORE_SCALE: AzotaTrueFalseScoreScale =
+  DEFAULT_EUREKA_TRUE_FALSE_SCALE;
 
 export function loadAzotaLocalDatabase(): AzotaLocalDatabasePayload {
-  const seed = rawSeedData as unknown as AzotaLocalDatabasePayload;
-  if (typeof window === "undefined") return seed;
-  try {
-    const saved = window.localStorage.getItem(AZOTA_LOCAL_STORAGE_KEY);
-    if (!saved) {
-      window.localStorage.setItem(AZOTA_LOCAL_STORAGE_KEY, JSON.stringify(seed));
-      return seed;
-    }
-    const parsed = JSON.parse(saved) as AzotaLocalDatabasePayload;
-    if (!parsed || !Array.isArray(parsed.examLibrary) || !Array.isArray(parsed.classrooms)) {
-      return seed;
-    }
-    return parsed;
-  } catch {
-    return seed;
-  }
+  return loadEurekaLocalDatabase();
 }
 
 export function saveAzotaLocalDatabase(db: AzotaLocalDatabasePayload): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(AZOTA_LOCAL_STORAGE_KEY, JSON.stringify(db));
-  } catch (err) {
-    console.warn("[AzotaLocalDB] Không thể lưu vào LocalStorage:", err);
-  }
+  saveEurekaLocalDatabase(db);
 }
 
 export function resetAzotaLocalDatabaseToSeed(): AzotaLocalDatabasePayload {
-  const seed = rawSeedData as unknown as AzotaLocalDatabasePayload;
-  saveAzotaLocalDatabase(seed);
-  return seed;
+  const empty = createEmptyEurekaDatabase();
+  saveEurekaLocalDatabase(empty);
+  return empty;
 }
 
 export function exportAzotaLocalDatabaseJson(db: AzotaLocalDatabasePayload): void {
@@ -361,7 +342,7 @@ export function parseTeacherRawTextToAzotaExam(params: {
     purposeId: 1,
     purposeName,
     authorName,
-    authorTenantId: 168967647,
+    authorTenantId: 0,
     totalShares: 1,
     durationMinutes,
     createdAt: new Date().toISOString(),
@@ -445,7 +426,7 @@ export function buildAzotaMathWorksheetFromMatrix(params: {
     purposeId: 1,
     purposeName: "Phiếu bài tập Toán theo ma trận",
     authorName,
-    authorTenantId: 168967647,
+    authorTenantId: 0,
     totalShares: 0,
     durationMinutes,
     createdAt: new Date().toISOString(),
@@ -618,7 +599,7 @@ export function downloadAzotaExamAsWordDoc(
       <table style="width:100%;border-bottom:2px solid #0f172a;padding-bottom:8px;margin-bottom:16px;">
         <tr>
           <td style="width:50%;text-align:center;">
-            <b>HỆ THỐNG TOÁN KHAI SÁNG & AZOTA LMS</b><br/>
+            <b>HỆ THỐNG TOÁN KHAI SÁNG · EUREKA LMS</b><br/>
             <span>Khối ${exam.gradeLevel} — Môn: ${exam.subjectName}</span>
           </td>
           <td style="width:50%;text-align:center;">

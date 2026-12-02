@@ -34,6 +34,7 @@ import {
   createQrInviteToken,
   fetchEdgeSnapshot,
   generateSignedEmbedConfig,
+  previewOrCommitLibraryImportEdge,
   triggerAdminMirrorMediaR2,
   triggerAdminSeedD1,
 } from "../../adapters/cloudflareEdgeClient";
@@ -195,9 +196,9 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
   const [mirroredSampleAssets, setMirroredSampleAssets] = useState<
     Array<{ sourceUrl: string; r2Url: string; objectKey: string }>
   >([]);
-  const [qrStudentCode, setQrStudentCode] = useState("HS12A01");
-  const [qrClassHash, setQrClassHash] = useState("ryo9xp");
-  const [qrStudentName, setQrStudentName] = useState("Nguyễn Minh Khôi");
+  const [qrStudentCode, setQrStudentCode] = useState("");
+  const [qrClassHash, setQrClassHash] = useState("");
+  const [qrStudentName, setQrStudentName] = useState("");
   const [qrTenantId, setQrTenantId] = useState("tks-national");
   const [generatedQrInvite, setGeneratedQrInvite] = useState<QrInviteTokenPayload | null>(null);
   const [embedTenantId, setEmbedTenantId] = useState("tks-national");
@@ -664,14 +665,85 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
     setEdgeBusy("seed");
     setNotice(null);
     try {
-      const res = await triggerAdminSeedD1();
+      const [azotaMod, vinatestMod] = await Promise.all([
+        import("../azota-lms/azota-seed-data.json"),
+        import("../vinatest/vinatest-seed-data.json"),
+      ]);
+      const azotaData = (azotaMod.default || azotaMod) as Record<string, unknown>;
+      const vinatestData = (vinatestMod.default || vinatestMod) as Record<string, unknown>;
+
+      const urlSet = new Set<string>();
+      const collectUrls = (val: unknown) => {
+        if (!val) return;
+        if (typeof val === "string") {
+          const matches = val.match(/https:\/\/[^\s"'<>)]+\.(?:png|jpe?g|webp|gif|mp3|wav|ogg|m4a)(?:\?[^\s"'<>)]*)?/gi);
+          if (matches) {
+            matches.forEach((u) => urlSet.add(u));
+          }
+          return;
+        }
+        if (Array.isArray(val)) {
+          val.forEach(collectUrls);
+          return;
+        }
+        if (typeof val === "object") {
+          Object.values(val as Record<string, unknown>).forEach(collectUrls);
+        }
+      };
+      collectUrls(azotaData.examLibrary);
+      collectUrls(vinatestData.questions);
+
+      let importedSummary = "";
+      try {
+        const [azRes, vtRes] = await Promise.all([
+          previewOrCommitLibraryImportEdge({
+            format: "azota_json",
+            rawPayload: azotaData,
+            defaults: {
+              grade: 12,
+              subjectId: "math",
+              purposeCode: "THPT_QG",
+              year: 2026,
+              examTitle: "Kho Đề Toán THPT Chuẩn Hóa",
+              sourceName: "Kho Đề Toán THPT",
+              visibilityScope: "federated_global",
+              authorName: displayName || "Ban Quản trị",
+            },
+            mode: "commit",
+            archiveToR2: true,
+          }),
+          previewOrCommitLibraryImportEdge({
+            format: "vinatest_json",
+            rawPayload: vinatestData,
+            defaults: {
+              grade: 12,
+              subjectId: "math",
+              purposeCode: "THPT_QG",
+              year: 2026,
+              examTitle: "Ngân Hàng Câu Hỏi Tổng Hợp",
+              sourceName: "Ngân Hàng Câu Hỏi Tổng Hợp",
+              visibilityScope: "federated_global",
+              authorName: displayName || "Ban Quản trị",
+            },
+            mode: "commit",
+            archiveToR2: true,
+          }),
+        ]);
+        const addedE = (azRes.examsAdded || 0) + (vtRes.examsAdded || 0);
+        const addedQ = (azRes.questionsAdded || 0) + (vtRes.questionsAdded || 0);
+        importedSummary = ` · Đã nạp ${addedE} đề, ${addedQ} câu hỏi chuẩn hóa`;
+      } catch {
+        // Fallback to seed endpoint if batch import encounters partial constraint
+      }
+
+      const res = await triggerAdminSeedD1(Array.from(urlSet));
       const snap = await fetchEdgeSnapshot().catch(() => null);
       if (snap) setEdgeSnapshot(snap);
-      setNotice({ type: "ok", text: res.message });
+      setNotice({ type: "ok", text: `${res.message}${importedSummary}` });
     } catch (err) {
       setNotice({
         type: "err",
-        text: err instanceof Error ? err.message : "Lỗi nạp dữ liệu D1.",
+        text: err instanceof Error ? err.message : "Lỗi đồng bộ dữ liệu thư viện lên đám mây.",
       });
     } finally {
       setEdgeBusy(null);
@@ -690,7 +762,7 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
     } catch (err) {
       setNotice({
         type: "err",
-        text: err instanceof Error ? err.message : "Lỗi mirror media về R2.",
+        text: err instanceof Error ? err.message : "Lỗi đồng bộ tệp đa phương tiện.",
       });
     } finally {
       setEdgeBusy(null);
@@ -917,7 +989,7 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
             },
             {
               id: "cloudflare" as AdminWorkspaceTab,
-              label: "Cloudflare & Live",
+              label: "Dữ liệu & Live",
               icon: Cloud,
             },
           ].map((tab) => {
@@ -1885,7 +1957,7 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
       )}
 
       {/* ===================================================================
-          6. WORKSPACE: HẠ TẦNG CLOUDFLARE D1/KV/R2, QR INVITE, EMBED SDK & LIVE
+          6. WORKSPACE: QUẢN TRỊ DỮ LIỆU ĐÁM MÂY, MEDIA, QR INVITE & LIVE
       =================================================================== */}
       {workspace === "cloudflare" && (
         <div className="space-y-5">
@@ -1894,14 +1966,14 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
                 <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
-                  Hạ tầng Dữ liệu &amp; Media Cloudflare (D1 · KV · R2) &amp; Tối ưu Token AI
+                  Đồng bộ Dữ liệu Chính thức &amp; Tệp Đa phương tiện Đám mây
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Chế độ hiện tại:{" "}
+                  Môi trường vận hành:{" "}
                   <strong className="font-mono text-blue-700 dark:text-blue-400">
                     {edgeSnapshot?.mode === "cloudflare_worker"
-                      ? "Cloudflare Edge Worker"
-                      : "Edge Parity Local Store"}
+                      ? "Hệ thống Đám mây (Production)"
+                      : "Máy chủ Nội bộ (Local)"}
                   </strong>
                 </p>
               </div>
@@ -1922,7 +1994,7 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
                 >
                   <Database className="h-3.5 w-3.5" />
-                  <span>{edgeBusy === "seed" ? "Đang nạp..." : "Nạp Seed vào D1"}</span>
+                  <span>{edgeBusy === "seed" ? "Đang đồng bộ..." : "Đồng bộ Thư viện lên Đám mây"}</span>
                 </button>
                 <button
                   type="button"
@@ -1932,7 +2004,7 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
                 >
                   <HardDrive className="h-3.5 w-3.5" />
                   <span>
-                    {edgeBusy === "mirror" ? "Đang mirror..." : "Mirror Ảnh/Audio về R2"}
+                    {edgeBusy === "mirror" ? "Đang tải tệp..." : "Đồng bộ Ảnh/Audio lên Kho Media"}
                   </span>
                 </button>
               </div>
@@ -1941,34 +2013,34 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4 space-y-1">
                 <div className="text-slate-500 dark:text-slate-400 font-bold">
-                  Cloudflare D1 ({edgeSnapshot?.d1TablesReady ?? 16} bảng)
+                  Kho Thư viện Đám mây
                 </div>
                 <div className="text-xl font-black font-mono tabular-nums">
                   {edgeSnapshot?.examsCount ?? 0} đề · {edgeSnapshot?.questionsCount ?? 0} câu
                 </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
-                  {edgeSnapshot?.tenantsCount ?? 1} tenant · {edgeSnapshot?.learnersCount ?? 0} hồ sơ HS
+                  {edgeSnapshot?.tenantsCount ?? 1} đơn vị · {edgeSnapshot?.learnersCount ?? 0} hồ sơ HS
                 </div>
               </div>
 
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4 space-y-1">
                 <div className="text-slate-500 dark:text-slate-400 font-bold">
-                  Cloudflare R2 Media Mirror
+                  Kho Tệp Đa phương tiện
                 </div>
                 <div className="text-xl font-black text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
                   {edgeSnapshot?.mediaMirroredCount ?? 0} tệp đã lưu
                 </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
-                  Chờ mirror từ nguồn ngoài: {edgeSnapshot?.mediaExternalPendingCount ?? 0} URL
+                  Chờ đồng bộ từ nguồn ngoài: {edgeSnapshot?.mediaExternalPendingCount ?? 0} URL
                 </div>
               </div>
 
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4 space-y-1">
                 <div className="text-slate-500 dark:text-slate-400 font-bold">
-                  Cache Token AI 2 Tầng (KV/D1)
+                  Bộ nhớ Tối ưu Phản hồi AI
                 </div>
                 <div className="text-xl font-black text-indigo-700 dark:text-indigo-300 font-mono tabular-nums">
-                  {edgeSnapshot?.aiCache.totalHits ?? 0} lượt cache hit
+                  {edgeSnapshot?.aiCache.totalHits ?? 0} lượt tái sử dụng
                 </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
                   Tiết kiệm ~{(edgeSnapshot?.aiCache.estimatedTokensSaved ?? 0).toLocaleString("vi-VN")} tokens
@@ -1983,7 +2055,7 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
                   {edgeSnapshot?.liveSessionsCount ?? 0} phòng học
                 </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                  Google Workspace OAuth + Zoom URL
+                  Google Workspace + Zoom URL
                 </div>
               </div>
             </div>
@@ -1991,25 +2063,15 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
             {mirroredSampleAssets.length > 0 && (
               <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/30 p-3 text-xs space-y-1.5">
                 <div className="font-extrabold text-emerald-900 dark:text-emerald-300">
-                  Các tài nguyên vừa mirror thành công về R2:
+                  Các tài nguyên vừa đồng bộ thành công vào kho lưu trữ:
                 </div>
                 {mirroredSampleAssets.map((a, i) => (
                   <div key={i} className="font-mono text-[11px] truncate">
-                    {a.objectKey} ← {a.sourceUrl}
+                    {a.r2Url} ← {a.sourceUrl}
                   </div>
                 ))}
               </div>
             )}
-
-            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-950 text-slate-100 p-4 text-[11px] font-mono space-y-1 overflow-x-auto">
-              <div className="text-emerald-400 font-bold">
-                # Lệnh triển khai Cloudflare Workers + D1 + KV + R2 từ CLI:
-              </div>
-              <div>npx wrangler d1 create thuvientoankhaisang-db</div>
-              <div>npx wrangler d1 execute thuvientoankhaisang-db --remote --file=./schema.sql</div>
-              <div>node scripts/cloudflare-migrate.mjs --execute-d1</div>
-              <div>npm run build && npx wrangler deploy</div>
-            </div>
           </section>
 
           {/* Zero-OTP QR Invite & 3rd-party Embed SDK Generators */}
@@ -2031,6 +2093,7 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
                     required
                     value={qrStudentCode}
                     onChange={(e) => setQrStudentCode(e.target.value)}
+                    placeholder="VD: HS12A01"
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-2 font-mono font-bold"
                   />
                 </div>
@@ -2040,6 +2103,7 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
                     required
                     value={qrClassHash}
                     onChange={(e) => setQrClassHash(e.target.value)}
+                    placeholder="VD: 12a1"
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-2 font-mono"
                   />
                 </div>
@@ -2049,6 +2113,7 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
                     required
                     value={qrStudentName}
                     onChange={(e) => setQrStudentName(e.target.value)}
+                    placeholder="Nhập họ tên học sinh..."
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-2"
                   />
                 </div>
@@ -2121,7 +2186,7 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-2 font-bold"
                   >
                     <option value="vnedu_parent">Sổ Liên Lạc Phụ huynh</option>
-                    <option value="azota_exam">Kho Đề &amp; Thi Azota</option>
+                    <option value="eureka_exam">Kho Đề &amp; Thi Eureka LMS</option>
                     <option value="live_classroom">Lớp học Trực tuyến</option>
                   </select>
                 </div>

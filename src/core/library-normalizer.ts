@@ -717,7 +717,7 @@ export function normalizeLegacyLibraryPayload(
         authorUid,
         authorName: ex.authorName || authorName,
         title: ex.title,
-        description: ex.purposeName || "Đề thi chuẩn hóa từ Azota LMS",
+        description: ex.purposeName || "Đề thi chuẩn hóa Toán Khai Sáng",
         stage: gradeToSchoolStage(gradeNum),
         grade: gradeNum,
         subjectId,

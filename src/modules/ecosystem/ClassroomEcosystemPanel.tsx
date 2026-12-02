@@ -1143,7 +1143,7 @@ export const ClassroomEcosystemPanel: React.FC<ClassroomEcosystemPanelProps> = (
     setGcShareSelectedIds([]);
     const originUrl =
       typeof window !== "undefined" ? window.location.origin : "https://toankhaisang.app";
-    setGcShareLinkUrl(`${originUrl}/?embed=azota_exam`);
+    setGcShareLinkUrl(`${originUrl}/?embed=eureka_exam`);
     try {
       setGcBusy(true);
       const token = await ensureWorkspaceToken();

@@ -111,7 +111,7 @@ export interface QrInviteTokenPayload {
 
 export interface EmbedWidgetConfig {
   tenantId: string;
-  module: "vnedu_parent" | "azota_exam" | "live_classroom";
+  module: "vnedu_parent" | "eureka_exam" | "azota_exam" | "live_classroom";
   targetOrigin: string;
   embedToken: string;
   expiresAt: string;

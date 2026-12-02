@@ -117,18 +117,15 @@ function buildDefaultWeeklyDays(): StreakDayRecord[] {
     const d = new Date(now);
     d.setDate(now.getDate() - (dayIdx - idx));
     const iso = d.toISOString().slice(0, 10);
-    let status: StreakDayRecord["status"] = "NOT_STREAK";
-    if (idx === dayIdx - 3 || idx === dayIdx - 2) status = "STREAK";
-    else if (idx === dayIdx - 1) status = "FREEZE";
-    return { date: iso, label, status };
+    return { date: iso, label, status: "NOT_STREAK" };
   });
 }
 
 function createDefaultStreak(goal: StudyGoalConfig): StreakState {
   return {
-    currentStreakDays: goal.currentStreakDays || 3,
-    bestStreakDays: goal.bestStreakDays || 14,
-    freezeTokens: 2,
+    currentStreakDays: goal.currentStreakDays || 0,
+    bestStreakDays: goal.bestStreakDays || 0,
+    freezeTokens: 0,
     todayStatus: "NOT_STREAK",
     weeklyDays: buildDefaultWeeklyDays(),
   };
@@ -166,22 +163,22 @@ export default function VinaTestArenaModule({
   onOpenClassrooms,
   onExamStateChange,
 }: VinaTestArenaProps) {
-  const defaultGoal: StudyGoalConfig = initialLibrary.defaultStudyGoal || {
-    targetExamName: "Kỳ thi Tốt nghiệp THPT & ĐGNL 2027",
-    targetExamDate: "2027-06-11",
-    targetBlock: "A00 (Toán - Lý - Hóa)",
-    targetScore: 9.0,
-    currentStreakDays: 3,
-    bestStreakDays: 14,
+  const defaultGoal: StudyGoalConfig = {
+    targetExamName: initialLibrary.defaultStudyGoal?.targetExamName || "Kỳ thi Tốt nghiệp THPT & ĐGNL 2027",
+    targetExamDate: initialLibrary.defaultStudyGoal?.targetExamDate || "2027-06-11",
+    targetBlock: initialLibrary.defaultStudyGoal?.targetBlock || "A00 (Toán - Lý - Hóa)",
+    targetScore: initialLibrary.defaultStudyGoal?.targetScore || 9.0,
+    currentStreakDays: 0,
+    bestStreakDays: 0,
   };
 
   const [library, setLibrary] = useState<VinaTestDataLibrary>(() =>
     reconcileLibraryWithSeed(initialDatabase?.library, initialLibrary),
   );
   const [stars, setStars] = useState<number>(
-    () => initialDatabase?.stars ?? initialLibrary.starRules.initialStars,
+    () => initialDatabase?.stars ?? 0,
   );
-  const [xp, setXp] = useState<number>(() => initialDatabase?.xp ?? 240);
+  const [xp, setXp] = useState<number>(() => initialDatabase?.xp ?? 0);
   const [history, setHistory] = useState<ExamAttemptRecord[]>(
     () => initialDatabase?.history || [],
   );
@@ -197,7 +194,7 @@ export default function VinaTestArenaModule({
   >("tracks");
 
   // Community vs Personal Stats widget tab
-  const [statsTab, setStatsTab] = useState<"community" | "personal">("community");
+  const [statsTab, setStatsTab] = useState<"community" | "personal">("personal");
 
   // Track & Subject selection state
   const [selectedTrackId, setSelectedTrackId] = useState<string>("track-y-khoa");
@@ -250,8 +247,8 @@ export default function VinaTestArenaModule({
     if (currentUser?.uid !== lastUidRef.current) {
       lastUidRef.current = currentUser?.uid;
       setLibrary(reconcileLibraryWithSeed(initialDatabase?.library, initialLibrary));
-      setStars(initialDatabase?.stars ?? initialLibrary.starRules.initialStars);
-      setXp(initialDatabase?.xp ?? 240);
+      setStars(initialDatabase?.stars ?? 0);
+      setXp(initialDatabase?.xp ?? 0);
       setHistory(initialDatabase?.history || []);
       const nextGoal = initialDatabase?.studyGoal || defaultGoal;
       setStudyGoal(nextGoal);
@@ -1149,10 +1146,7 @@ export default function VinaTestArenaModule({
                           Năm {doc.year || 2026}
                         </span>
                         <span className="rounded bg-emerald-100 px-2 py-0.5 text-emerald-800">
-                          TB cộng đồng: {doc.communityAvgScore ?? 6.5}/10
-                        </span>
-                        <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-900">
-                          {(doc.communityAttempts ?? 12500).toLocaleString("vi-VN")} lượt làm
+                          {doc.questionCount} câu chuẩn hóa
                         </span>
                       </div>
                       <div className="font-bold text-sm text-slate-900">{doc.title}</div>
@@ -1450,23 +1444,27 @@ export default function VinaTestArenaModule({
               <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 text-center">
                 <div className="rounded-xl bg-slate-50 p-3">
                   <div className="text-lg font-extrabold text-blue-700 font-mono">
-                    {(currentSubject.communityAttempts ?? 329255).toLocaleString("vi-VN")}
+                    {library.documentRepository.length.toLocaleString("vi-VN")}
                   </div>
-                  <div className="text-[11px] text-slate-500">Lượt làm bài toàn quốc</div>
+                  <div className="text-[11px] text-slate-500">Đề thi trong Thư viện</div>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-3">
                   <div className="text-lg font-extrabold text-indigo-700 font-mono">
-                    {(currentSubject.communityMinutes ?? 5326636).toLocaleString("vi-VN")}
+                    {library.questions.length.toLocaleString("vi-VN")}
                   </div>
-                  <div className="text-[11px] text-slate-500">Phút luyện tập tích lũy</div>
+                  <div className="text-[11px] text-slate-500">Câu hỏi chuẩn hóa LaTeX</div>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-3">
-                  <div className="text-lg font-extrabold text-emerald-700 font-mono">2.067</div>
-                  <div className="text-[11px] text-slate-500">Đề chuẩn Ma trận 3 Phần</div>
+                  <div className="text-lg font-extrabold text-emerald-700 font-mono">
+                    {library.subjects.length}
+                  </div>
+                  <div className="text-[11px] text-slate-500">Môn học GDPT 2018</div>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-3">
-                  <div className="text-lg font-extrabold text-amber-700 font-mono">6.8 / 10</div>
-                  <div className="text-[11px] text-slate-500">Điểm TB cộng đồng</div>
+                  <div className="text-lg font-extrabold text-amber-700 font-mono">
+                    {history.length > 0 ? `${avgMyScore} / 10` : "—"}
+                  </div>
+                  <div className="text-[11px] text-slate-500">Điểm TB thực tế</div>
                 </div>
               </div>
             ) : (
@@ -2403,7 +2401,7 @@ export default function VinaTestArenaModule({
                 Kỷ lục cao nhất: {streak.bestStreakDays} ngày · Thẻ Đóng băng: {streak.freezeTokens}
               </div>
               <div className="pt-1 text-2xl font-extrabold text-blue-700 font-mono">
-                Điểm TB: {avgMyScore || "7.6"} / 10
+                Điểm TB: {history.length > 0 ? `${avgMyScore} / 10` : "Chưa có"}
               </div>
             </div>
           </div>

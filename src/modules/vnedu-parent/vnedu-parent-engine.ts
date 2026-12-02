@@ -17,20 +17,48 @@ import type {
   VnEduParentLocalDatabase,
   WhoGrowthClassification,
 } from "./vnedu-parent-types";
-import rawSeedData from "./vnedu-parent-seed-data.json";
 
 export const VNEDU_PARENT_STORAGE_KEY = "toankhaisang_vnedu_parent_local_db_v1";
+export const EUREKA_LMS_STORAGE_KEY = "toankhaisang_eureka_lms_local_db_v1";
 export const AZOTA_LMS_STORAGE_KEY = "toankhaisang_azota_lms_local_db_v1";
 
+export function createEmptyVnEduParentDatabase(tenantId?: string): VnEduParentLocalDatabase {
+  return {
+    schemaVersion: "2.0.0",
+    updatedAt: new Date().toISOString(),
+    tenantId: tenantId || "tks-national",
+    parentAccount: {
+      id: "parent-account",
+      fullName: "Phụ huynh Học sinh",
+      phone: "",
+      email: "",
+      relationship: "Người giám hộ",
+      zaloNotifyEnabled: true,
+      biometricLoginEnabled: false,
+    },
+    children: [],
+    subjectGrades: [],
+    inboxMessages: [],
+    attendanceAndTimetables: [],
+    leaveRequests: [],
+    tuitionInvoices: [],
+    goodChildAwards: [],
+    nutritionMenus: [],
+    physicalGrowthRecords: [],
+    medicineTickets: [],
+    pickupRegistrations: [],
+  };
+}
+
 export function loadVnEduParentLocalDatabase(tenantId?: string): VnEduParentLocalDatabase {
-  const seed = rawSeedData as unknown as VnEduParentLocalDatabase;
-  if (typeof window === "undefined") return seed;
+  const emptyDb = createEmptyVnEduParentDatabase(tenantId);
+  if (typeof window === "undefined") return emptyDb;
 
   const storageKey = tenantId
     ? `${VNEDU_PARENT_STORAGE_KEY}:${tenantId}`
     : VNEDU_PARENT_STORAGE_KEY;
 
-  let db: VnEduParentLocalDatabase = { ...seed, tenantId: tenantId || "tks-national" };
+  let db: VnEduParentLocalDatabase = emptyDb;
   try {
     const saved = window.localStorage.getItem(storageKey);
     if (saved) {
@@ -38,11 +66,9 @@ export function loadVnEduParentLocalDatabase(tenantId?: string): VnEduParentLoca
       if (parsed && Array.isArray(parsed.children) && Array.isArray(parsed.subjectGrades)) {
         db = parsed;
       }
-    } else {
-      window.localStorage.setItem(storageKey, JSON.stringify(db));
     }
   } catch {
-    db = seed;
+    db = emptyDb;
   }
 
   return syncParentDataWithAzotaLocalDb(db);
@@ -74,13 +100,9 @@ export function saveVnEduParentLocalDatabase(
 export function resetVnEduParentLocalDatabaseToSeed(
   tenantId?: string,
 ): VnEduParentLocalDatabase {
-  const seed = rawSeedData as unknown as VnEduParentLocalDatabase;
-  const synced = syncParentDataWithAzotaLocalDb({
-    ...seed,
-    tenantId: tenantId || "tks-national",
-  });
-  saveVnEduParentLocalDatabase(synced, tenantId);
-  return synced;
+  const emptyDb = createEmptyVnEduParentDatabase(tenantId);
+  saveVnEduParentLocalDatabase(emptyDb, tenantId);
+  return emptyDb;
 }
 
 export function exportVnEduParentDatabaseJson(db: VnEduParentLocalDatabase): void {
@@ -125,16 +147,18 @@ export function pushDedupedInboxMessage(
 }
 
 /**
- * 2-way sync with Azota LMS local submissions (`toankhaisang_azota_lms_local_db_v1`)
+ * 2-way sync with Eureka LMS local submissions
  */
 export function syncParentDataWithAzotaLocalDb(
   currentDb: VnEduParentLocalDatabase,
 ): VnEduParentLocalDatabase {
   if (typeof window === "undefined") return currentDb;
   try {
-    const rawAzota = window.localStorage.getItem(AZOTA_LMS_STORAGE_KEY);
-    if (!rawAzota) return currentDb;
-    const azotaDb = JSON.parse(rawAzota) as {
+    const rawLms =
+      window.localStorage.getItem(EUREKA_LMS_STORAGE_KEY) ||
+      window.localStorage.getItem(AZOTA_LMS_STORAGE_KEY);
+    if (!rawLms) return currentDb;
+    const lmsDb = JSON.parse(rawLms) as {
       submissions?: Array<{
         id: string;
         assignmentId: string;
@@ -152,13 +176,13 @@ export function syncParentDataWithAzotaLocalDb(
       }>;
     };
 
-    if (!azotaDb?.submissions || !Array.isArray(azotaDb.submissions)) {
+    if (!lmsDb?.submissions || !Array.isArray(lmsDb.submissions)) {
       return currentDb;
     }
 
     let nextDb = { ...currentDb };
 
-    for (const sub of azotaDb.submissions) {
+    for (const sub of lmsDb.submissions) {
       const matchedChild = nextDb.children.find(
         (c) =>
           c.id === sub.studentId ||
@@ -166,16 +190,16 @@ export function syncParentDataWithAzotaLocalDb(
       );
       if (!matchedChild) continue;
 
-      const idempKey = `azota-sub-${sub.id}-${matchedChild.id}`;
+      const idempKey = `eureka-sub-${sub.id}-${matchedChild.id}`;
       nextDb = pushDedupedInboxMessage(nextDb, {
-        id: `msg-azota-${sub.id}`,
+        id: `msg-eureka-${sub.id}`,
         idempotencyKey: idempKey,
         childId: matchedChild.id,
         channel: "OTT",
         category: "grade_announcement",
         senderName: matchedChild.schoolName,
-        title: `Kết quả bài thi trực tuyến Azota LMS (${sub.score10}/10đ)`,
-        content: `Học sinh ${matchedChild.fullName} (${matchedChild.className}) vừa hoàn thành bài thi trên Azota LMS đạt ${sub.score10}/10 điểm (Phần I: ${sub.part1Score}đ | Phần II Đúng/Sai: ${sub.part2Score}đ | Phần III Trả lời ngắn: ${sub.part3Score}đ). Nhận xét GV: ${sub.teacherRemark || "Đã ghi nhận vào sổ điểm điện tử."}`,
+        title: `Kết quả bài thi trực tuyến Eureka LMS (${sub.score10}/10đ)`,
+        content: `Học sinh ${matchedChild.fullName} (${matchedChild.className}) vừa hoàn thành bài thi trên Eureka LMS đạt ${sub.score10}/10 điểm (Phần I: ${sub.part1Score}đ | Phần II Đúng/Sai: ${sub.part2Score}đ | Phần III Trả lời ngắn: ${sub.part3Score}đ). Nhận xét GV: ${sub.teacherRemark || "Đã ghi nhận vào sổ điểm điện tử."}`,
         createdAt: sub.submittedAt || new Date().toISOString(),
         dateLabel: new Date(sub.submittedAt || Date.now()).toLocaleDateString("vi-VN"),
         timeLabel: new Date(sub.submittedAt || Date.now()).toLocaleTimeString("vi-VN", {
@@ -250,15 +274,18 @@ export function linkNewChildByStudentCode(params: {
   }
 
   let foundName = fallbackFullName?.trim() || "";
-  let foundClassName = clsHash === "k11vip" ? "Lớp 11A1 - Chuyên Toán" : "Lớp 12A";
+  let foundClassName = clsHash ? `Lớp #${clsHash}` : "Chưa phân lớp";
+  let foundClassId = clsHash || `cls-${Date.now()}`;
   let foundChildId = `stu-linked-${Date.now()}`;
-  let foundGpa = 8.85;
+  let foundGpa = 0;
 
   if (typeof window !== "undefined") {
     try {
-      const rawAzota = window.localStorage.getItem(AZOTA_LMS_STORAGE_KEY);
-      if (rawAzota) {
-        const azotaDb = JSON.parse(rawAzota) as {
+      const rawLms =
+        window.localStorage.getItem(EUREKA_LMS_STORAGE_KEY) ||
+        window.localStorage.getItem(AZOTA_LMS_STORAGE_KEY);
+      if (rawLms) {
+        const lmsDb = JSON.parse(rawLms) as {
           classrooms?: Array<{
             id: string;
             hashId: string;
@@ -271,13 +298,14 @@ export function linkNewChildByStudentCode(params: {
             }>;
           }>;
         };
-        for (const cls of azotaDb.classrooms || []) {
+        for (const cls of lmsDb.classrooms || []) {
           const st = cls.students.find((s) => s.studentCode.toUpperCase() === code);
           if (st) {
             foundName = st.fullName;
             foundClassName = `Lớp ${cls.name}`;
+            foundClassId = cls.id;
             foundChildId = st.id;
-            foundGpa = st.averageScore10 || 8.85;
+            foundGpa = st.averageScore10 || 0;
             break;
           }
         }
@@ -288,7 +316,7 @@ export function linkNewChildByStudentCode(params: {
   }
 
   if (!foundName) {
-    foundName = code === "HS12A02" ? "Trần Ngọc Bảo Trâm" : `Học sinh ${code}`;
+    foundName = `Học sinh ${code}`;
   }
 
   const newChild: LinkedChildProfile = {
@@ -297,46 +325,26 @@ export function linkNewChildByStudentCode(params: {
     studentCode: code,
     fullName: foundName,
     gender: "Nữ",
-    dateOfBirth: "22/08/2009",
+    dateOfBirth: "",
     stage: "high",
     cardTheme: "blue",
-    classId: "2694109",
-    classCodeHash: clsHash || "ryo9xp",
+    classId: foundClassId,
+    classCodeHash: clsHash || "",
     className: foundClassName,
-    schoolName: "Trường THPT Chuyên Toán Khai Sáng",
+    schoolName: "Hệ thống Giáo dục Toán Khai Sáng",
     schoolYear: "2026 - 2027",
-    homeroomTeacherName: "Thầy Võ Quốc Duy",
-    homeroomTeacherPhone: "0905 888 999",
-    attendanceRatePct: 99.0,
+    homeroomTeacherName: "Giáo viên chủ nhiệm",
+    homeroomTeacherPhone: "",
+    attendanceRatePct: 100,
     overallGpa10: foundGpa,
-    conductTitle: "Học sinh Giỏi",
-    unreadMessagesCount: 1,
+    conductTitle: "Đang cập nhật",
+    unreadMessagesCount: 0,
     unpaidTuitionVnd: 0,
   };
 
   const nextDb: VnEduParentLocalDatabase = {
     ...db,
     children: [...db.children, newChild],
-    subjectGrades: [
-      ...db.subjectGrades,
-      {
-        id: `grd-${newChild.id}-toan`,
-        childId: newChild.id,
-        semester: "HK1",
-        schoolYear: "2026 - 2027",
-        subjectId: "toan",
-        subjectName: "Toán học (THPT 2025-2026)",
-        teacherName: "Thầy Võ Quốc Duy",
-        gradingStandard: "tt22_score10",
-        starRating: 3,
-        ratingLabel: "Hoàn thành tốt",
-        regularScores: [8.75, 9.0],
-        midtermScore: 8.75,
-        finalScore: 9.0,
-        averageScore: foundGpa,
-        teacherComment: "Đã đồng bộ trực tiếp từ sổ điểm Lớp 12A trên hệ thống Azota LMS.",
-      },
-    ],
   };
 
   return {

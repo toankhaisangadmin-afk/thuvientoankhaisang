@@ -86,20 +86,21 @@ export async function fetchEdgeSnapshot(): Promise<CloudflareEdgeSnapshot> {
   }
 }
 
-export async function triggerAdminSeedD1(): Promise<{
+export async function triggerAdminSeedD1(mediaUrls?: string[]): Promise<{
   ok: boolean;
   examsSeeded: number;
   questionsSeeded: number;
   learnersSeeded: number;
+  mediaRegistered?: number;
   message: string;
 }> {
   const res = await fetch(apiUrl("/api/cf/admin/seed-d1"), {
     method: "POST",
     headers: await authHeaders(),
-    body: JSON.stringify({ force: false }),
+    body: JSON.stringify({ force: false, mediaUrls: mediaUrls || [] }),
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Lỗi nạp seed data vào D1.");
+  if (!res.ok) throw new Error(data.error || "Lỗi đồng bộ dữ liệu thư viện.");
   return data;
 }
 
@@ -118,7 +119,7 @@ export async function triggerAdminMirrorMediaR2(): Promise<{
     body: JSON.stringify({ limit: 50 }),
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Lỗi mirror media về R2.");
+  if (!res.ok) throw new Error(data.error || "Lỗi đồng bộ tệp media về kho lưu trữ.");
   return data;
 }
 
@@ -492,7 +493,7 @@ export async function uploadFileToR2Edge(
     error?: string;
   };
   if (!res.ok || !data.url || !data.objectKey) {
-    throw new Error(data.error || "Không thể tải tệp lên Cloudflare R2.");
+    throw new Error(data.error || "Không thể tải tệp lên kho lưu trữ.");
   }
   return {
     ok: true,
@@ -646,6 +647,21 @@ export async function deleteCanonicalQuestionEdge(id: string): Promise<void> {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(data.error || "Không thể xóa câu hỏi.");
   }
+}
+
+export async function updateCanonicalExamEdge(
+  examId: string,
+  updates: Partial<CanonicalExamRecord>,
+): Promise<{ ok: boolean; id: string }> {
+  const res = await fetch(apiUrl(`/api/cf/library/exams/${encodeURIComponent(examId)}`), {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: await authHeaders(),
+    body: JSON.stringify(updates),
+  });
+  const data = (await res.json()) as { ok?: boolean; id?: string; error?: string };
+  if (!res.ok || !data.id) throw new Error(data.error || "Không thể cập nhật đề thi.");
+  return { ok: true, id: data.id };
 }
 
 export async function deleteCanonicalExamEdge(id: string): Promise<void> {

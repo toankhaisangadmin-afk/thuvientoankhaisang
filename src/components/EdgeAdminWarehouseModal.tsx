@@ -43,7 +43,6 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [items, setItems] = useState<EdgeWarehouseItem[]>([]);
-  const [cacheSource, setCacheSource] = useState<"EDGE_CACHE" | "KV_CACHE" | "D1_DATABASE" | "">("");
   const [loadingItems, setLoadingItems] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -91,17 +90,14 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
     setLoadingItems(true);
     try {
       const res = await fetch("/api/items", { credentials: "same-origin" });
-      if (!res.ok) throw new Error("Không tải được danh sách tài nguyên D1.");
+      if (!res.ok) throw new Error("Không tải được danh sách học liệu.");
       const json = (await res.json()) as {
-        source?: "EDGE_CACHE" | "KV_CACHE" | "D1_DATABASE";
         data?: EdgeWarehouseItem[];
       };
-      setCacheSource(json.source || "D1_DATABASE");
       setItems(Array.isArray(json.data) ? json.data : []);
       setBrokenImageIds({});
     } catch {
       setItems([]);
-      setCacheSource("");
     } finally {
       setLoadingItems(false);
     }
@@ -131,7 +127,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
     e.preventDefault();
     const clean = tokenInput.trim();
     if (!clean) {
-      setAuthError("Vui lòng nhập ADMIN_TOKEN.");
+      setAuthError("Vui lòng nhập Mã xác thực Quản trị.");
       return;
     }
     setAuthLoading(true);
@@ -146,13 +142,13 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       });
       const json = (await res.json()) as { success?: boolean; error?: string };
       if (!res.ok || !json.success) {
-        setAuthError(json.error || "Sai Admin Token.");
+        setAuthError(json.error || "Mã xác thực Quản trị không hợp lệ.");
         return;
       }
       setIsUnlocked(true);
       setTokenInput("");
       setActionMsg(
-        "Đã xác thực Quản trị (HttpOnly Session). Đã mở khóa Thêm / Sửa / Xóa & Upload ảnh R2.",
+        "Đã xác thực Quản trị. Đã mở khóa Thêm / Sửa / Xóa & Tải tệp đa phương tiện.",
       );
     } catch {
       setAuthError("Không thể kết nối máy chủ xác thực.");
@@ -172,7 +168,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
     }
     setIsUnlocked(false);
     setEditingId(null);
-    setActionMsg("Đã khóa quyền Quản trị (Admin).");
+    setActionMsg("Đã khóa quyền Quản trị.");
   };
 
   const uploadFileToR2 = async (file: File) => {
@@ -192,12 +188,12 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
         if (res.status === 401) {
           setIsUnlocked(false);
         }
-        throw new Error(json.error || "Upload ảnh lên R2 thất bại.");
+        throw new Error(json.error || "Tải ảnh lên kho lưu trữ thất bại.");
       }
       setImageUrl(json.url);
-      setActionMsg(`Đã upload ảnh lên Cloudflare R2: ${json.url}`);
+      setActionMsg(`Đã tải ảnh lên kho lưu trữ: ${json.url}`);
     } catch (err) {
-      setActionMsg(err instanceof Error ? err.message : "Lỗi upload R2.");
+      setActionMsg(err instanceof Error ? err.message : "Lỗi tải tệp lên kho lưu trữ.");
     } finally {
       setUploadingImage(false);
     }
@@ -236,7 +232,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
         if (res.status === 401) {
           setIsUnlocked(false);
         }
-        throw new Error(json.error || "Không thể lưu dữ liệu lên D1.");
+        throw new Error(json.error || "Không thể lưu dữ liệu vào kho học liệu.");
       }
       setTitle("");
       setDescription("");
@@ -244,12 +240,12 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       setEditingId(null);
       setActionMsg(
         isEdit
-          ? "Đã cập nhật bản ghi D1 và làm mới Edge + KV Cache."
-          : "Đã thêm bản ghi mới vào D1 và làm mới Edge + KV Cache.",
+          ? "Đã cập nhật bản ghi học liệu thành công."
+          : "Đã thêm bản ghi mới vào kho học liệu.",
       );
       await loadItems();
     } catch (err) {
-      setActionMsg(err instanceof Error ? err.message : "Lỗi thao tác D1.");
+      setActionMsg(err instanceof Error ? err.message : "Lỗi lưu dữ liệu.");
     } finally {
       setSubmitting(false);
     }
@@ -271,7 +267,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
         throw new Error(json.error || "Không thể xóa bản ghi.");
       }
       setConfirmDeleteId(null);
-      setActionMsg(`Đã xóa bản ghi #${id} và xóa cache Edge + KV.`);
+      setActionMsg(`Đã xóa bản ghi #${id}.`);
       await loadItems();
     } catch (err) {
       setActionMsg(err instanceof Error ? err.message : "Lỗi xóa bản ghi.");
@@ -283,7 +279,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label="Quản trị (Admin) - Kho D1 & R2"
+      aria-label="Quản trị Kho học liệu"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -303,12 +299,12 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
             </div>
             <div>
               <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
-                Quản trị (Admin) · D1 & R2 Edge
+                Quản trị Kho học liệu &amp; Đa phương tiện
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {isUnlocked
-                  ? "Đã mở khóa quyền Thêm / Sửa / Xóa D1 & Upload ảnh Cloudflare R2"
-                  : "Xác thực ADMIN_TOKEN để mở khóa thao tác quản trị"}
+                  ? "Đã mở khóa quyền Thêm / Sửa / Xóa học liệu & Tải tệp đa phương tiện"
+                  : "Xác thực quyền Quản trị để mở khóa thao tác cập nhật kho"}
               </p>
             </div>
           </div>
@@ -344,14 +340,14 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
             >
               <div className="flex items-center gap-2 font-extrabold text-slate-900 dark:text-slate-100">
                 <KeyRound className="h-4 w-4 text-blue-600" />
-                <span>Đăng nhập Quản trị (Admin) bằng ADMIN_TOKEN</span>
+                <span>Đăng nhập Quản trị bằng Mã xác thực</span>
               </div>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="password"
                   value={tokenInput}
                   onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder="Nhập ADMIN_TOKEN đã cấu hình trên Cloudflare..."
+                  placeholder="Nhập mã xác thực Quản trị..."
                   className="flex-1 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs font-mono text-slate-900 dark:text-slate-100"
                 />
                 <button
@@ -370,7 +366,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
               )}
             </form>
           ) : (
-            /* Add / Edit + R2 Upload Form when unlocked */
+            /* Add / Edit + Media Upload Form when unlocked */
             <form
               onSubmit={handleSaveItem}
               className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20 p-4 space-y-3"
@@ -381,7 +377,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
                   <span>
                     {editingId !== null
                       ? `Đang chỉnh sửa bản ghi #${editingId}`
-                      : "Thêm học liệu / thông báo mới vào D1 & R2"}
+                      : "Thêm học liệu / thông báo mới"}
                   </span>
                 </span>
                 {editingId !== null && (
@@ -415,7 +411,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
                 </div>
                 <div>
                   <label className="mb-1 block font-bold text-slate-700 dark:text-slate-300">
-                    Ảnh minh họa R2 (Kéo thả hoặc Upload)
+                    Ảnh minh họa (Kéo thả hoặc Tải lên)
                   </label>
                   <div
                     onDragOver={(e) => {
@@ -445,7 +441,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
                     />
                     <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/60 px-3 py-2 font-extrabold text-blue-800 dark:text-blue-200 hover:bg-blue-100 whitespace-nowrap">
                       <Upload className="h-3.5 w-3.5" />
-                      <span>{uploadingImage ? "Đang tải..." : "Upload R2"}</span>
+                      <span>{uploadingImage ? "Đang tải..." : "Tải ảnh"}</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -482,8 +478,8 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
                     {submitting
                       ? "Đang lưu..."
                       : editingId !== null
-                        ? "Lưu cập nhật D1"
-                        : "Thêm vào Kho D1"}
+                        ? "Lưu cập nhật"
+                        : "Thêm vào Kho"}
                   </span>
                 </button>
               </div>
@@ -500,20 +496,19 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
             </div>
           )}
 
-          {/* D1 Items List */}
+          {/* Items List */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex items-center gap-1.5 font-extrabold text-slate-800 dark:text-slate-200">
                   <Database className="h-4 w-4 text-indigo-600" />
-                  <span>Kho tài nguyên Edge</span>
+                  <span>Kho học liệu</span>
                 </div>
                 <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
                   ·
                 </span>
                 <span className="font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
                   {filteredItems.length}/{items.length} bản ghi
-                  {cacheSource ? ` · ${cacheSource}` : ""}
                 </span>
               </div>
 
@@ -551,7 +546,7 @@ export const EdgeAdminWarehouseModal: React.FC<EdgeAdminWarehouseModalProps> = (
             ) : filteredItems.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-slate-500">
                 {items.length === 0
-                  ? "Chưa có bản ghi nào trong bảng `items` của D1."
+                  ? "Chưa có bản ghi nào trong kho học liệu."
                   : "Không tìm thấy bản ghi nào khớp từ khóa lọc."}
               </div>
             ) : (

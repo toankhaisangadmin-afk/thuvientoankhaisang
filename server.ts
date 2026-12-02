@@ -10,6 +10,18 @@ import {
   registerParityLibraryRoutes,
   type ParityLibraryStore,
 } from "./src/infrastructure/cloudflare/libraryParityExpress";
+import {
+  AI_GUARDRAIL_SYSTEM_RULE,
+  isSafeHttpOrRelativeUrl,
+  isValidEmailAddress,
+  sanitizeAdminReportInput,
+  sanitizeAiMarkdownOutput,
+  sanitizeAiStructuredValue,
+  sanitizePromptText,
+  sanitizeSingleLineHeaderText,
+  validateAiGradeResult,
+  wrapUntrustedBlock,
+} from "./src/core/ai-security";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,6 +29,31 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === "production";
 const ROOT_ADMIN_EMAIL = "toankhaisangadmin@gmail.com";
+const FIREBASE_PROJECT_ID = process.env.GOOGLE_FIREBASE_PROJECT_ID || "gen-lang-client-0581314937";
+const ALLOWED_UPLOAD_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  ".mp3",
+  ".wav",
+  ".m4a",
+  ".pdf",
+]);
+
+const rateBucketMap = new Map<string, { count: number; resetAt: number }>();
+function checkRateLimit(key: string, maxPerMinute: number): boolean {
+  const now = Date.now();
+  const entry = rateBucketMap.get(key);
+  if (!entry || entry.resetAt <= now) {
+    rateBucketMap.set(key, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (entry.count >= maxPerMinute) return false;
+  entry.count += 1;
+  return true;
+}
 
 const EPHEMERAL_HMAC_SECRET = crypto.randomBytes(32).toString("hex");
 function getEmbedSigningSecret(): string {
@@ -146,6 +183,8 @@ interface EdgeParityStore {
     studentName: string;
     expiresAt: string;
     createdByUid: string;
+    usedByUid?: string;
+    usedAt?: string;
   }>;
   settledInvoices: Record<
     string,
@@ -216,51 +255,21 @@ function isSafeHttpsUrl(rawUrl: string): boolean {
 
 function loadEdgeStore(): EdgeParityStore {
   const defaultStore: EdgeParityStore = {
-    tenantsCount: 2,
-    learnersCount: 4,
+    tenantsCount: 1,
+    learnersCount: 0,
     examsCount: 0,
     questionsCount: 0,
     mediaAssets: [],
     pendingExternalUrls: [],
-    liveSessions: [
-      {
-        id: "live-sample-12a-01",
-        tenantId: "tks-national",
-        classroomId: "2694109",
-        classroomName: "Lớp 12A - Chuyên Toán",
-        title: "Chữa đề KSCL Chương I & Tối ưu hóa Thực tiễn",
-        subjectName: "Toán học 12",
-        teacherUid: "teacher-admin",
-        teacherName: "Ban Giảng Huấn Toán Khai Sáng",
-        provider: "google_meet",
-        meetingUrl: "https://meet.google.com/",
-        meetingCode: "tks-12a-toan",
-        isLivestream: false,
-        scheduledStart: new Date(Date.now() + 3600 * 1000).toISOString(),
-        scheduledEnd: new Date(Date.now() + 7200 * 1000).toISOString(),
-        status: "scheduled",
-        attendeeCount: 1,
-        attendees: [],
-        createdAt: new Date().toISOString(),
-      },
-    ],
-      qrInvites: [],
+    liveSessions: [],
+    qrInvites: [],
     settledInvoices: {},
     aiCache: {},
     workspaceSyncMaps: {},
     offlineSubmissions: {},
     lessonPlans: [],
     sharedResources: {},
-    edgeItems: [
-      {
-        id: 1,
-        title: "Chuyên đề Khảo sát Hàm số & Ứng dụng Thực tế (GDPT 2018)",
-        description: "Bộ câu hỏi chuẩn cấu trúc đề thi tốt nghiệp THPT mới nhất.",
-        image_url: "",
-        status: "active",
-        created_at: new Date().toISOString(),
-      },
-    ],
+    edgeItems: [],
   };
 
   try {
@@ -325,7 +334,7 @@ function scanSeedCountsAndMedia(): {
   const urls = new Set<string>();
   let examsCount = 0;
   let questionsCount = 0;
-  let learnersCount = 4;
+  const learnersCount = 0;
 
   const azotaPath = path.resolve(__dirname, "src/modules/azota-lms/azota-seed-data.json");
   if (fs.existsSync(azotaPath)) {
@@ -380,20 +389,6 @@ function scanSeedCountsAndMedia(): {
     }
   }
 
-  const vneduPath = path.resolve(__dirname, "src/modules/vnedu-parent/vnedu-parent-seed-data.json");
-  if (fs.existsSync(vneduPath)) {
-    try {
-      const vnedu = JSON.parse(fs.readFileSync(vneduPath, "utf-8")) as {
-        children?: unknown[];
-      };
-      if (Array.isArray(vnedu.children)) {
-        learnersCount = vnedu.children.length;
-      }
-    } catch {
-      // ignore
-    }
-  }
-
   return {
     examsCount,
     questionsCount,
@@ -430,6 +425,8 @@ async function verifyBearerUser(
 
     if (header.alg !== "RS256" || !header.kid || !payload.sub || !payload.exp) return null;
     if (payload.exp <= Math.floor(Date.now() / 1000)) return null;
+    if (payload.aud !== FIREBASE_PROJECT_ID) return null;
+    if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) return null;
 
     if (Date.now() - cachedJwksAt > 3600_000 || cachedJwks.length === 0) {
       const res = await fetch(
@@ -496,10 +493,18 @@ async function startServer() {
   // CLOUDFLARE EDGE PARITY API (/api/cf/*) — D1 / KV / R2 / LIVE SESSIONS
   // ===========================================================================
 
-  app.get("/api/cf/snapshot", (_req, res) => {
-    const scan = scanSeedCountsAndMedia();
+  app.get("/api/cf/snapshot", async (req, res) => {
+    const tokenCheck = checkLocalAdminToken(req);
+    const user = tokenCheck.valid ? null : await verifyBearerUser(req.headers.authorization);
+    const isAdmin =
+      tokenCheck.valid || Boolean(user && user.emailVerified && user.email === ROOT_ADMIN_EMAIL);
+    if (!isAdmin) {
+      res.status(403).json({ error: "Chỉ Quản trị viên mới có quyền xem thông số hệ thống." });
+      return;
+    }
+
     const mirroredSet = new Set(edgeStore.mediaAssets.map((a) => a.sourceUrl));
-    const pendingCount = scan.externalUrls.filter((u) => !mirroredSet.has(u)).length;
+    const pendingCount = edgeStore.pendingExternalUrls.filter((u) => !mirroredSet.has(u)).length;
     const cacheEntries = Object.values(edgeStore.aiCache);
     const totalHits = cacheEntries.reduce((s, c) => s + c.hitCount, 0);
     const estimatedTokensSaved = cacheEntries.reduce((s, c) => s + c.tokensSaved, 0);
@@ -508,9 +513,9 @@ async function startServer() {
       mode: "edge_parity_local",
       d1TablesReady: 16,
       tenantsCount: edgeStore.tenantsCount,
-      learnersCount: Math.max(edgeStore.learnersCount, scan.learnersCount),
-      examsCount: Math.max(edgeStore.examsCount, scan.examsCount, edgeStore.canonicalLibrary?.exams.length || 0),
-      questionsCount: Math.max(edgeStore.questionsCount, scan.questionsCount, edgeStore.canonicalLibrary?.questions.length || 0),
+      learnersCount: edgeStore.learnersCount,
+      examsCount: Math.max(edgeStore.examsCount, edgeStore.canonicalLibrary?.exams.length || 0),
+      questionsCount: Math.max(edgeStore.questionsCount, edgeStore.canonicalLibrary?.questions.length || 0),
       mediaMirroredCount: edgeStore.mediaAssets.length,
       mediaExternalPendingCount: pendingCount,
       liveSessionsCount: edgeStore.liveSessions.length,
@@ -524,43 +529,62 @@ async function startServer() {
   });
 
   app.post("/api/cf/admin/seed-d1", async (req, res) => {
-    const user = await verifyBearerUser(req.headers.authorization);
-    if (!user || !user.emailVerified || user.email !== ROOT_ADMIN_EMAIL) {
-      res.status(403).json({ error: "Chỉ Quản trị viên đã xác thực mới có quyền nạp D1 Seed." });
+    const tokenCheck = checkLocalAdminToken(req);
+    const user = tokenCheck.valid ? null : await verifyBearerUser(req.headers.authorization);
+    const isAdmin =
+      tokenCheck.valid || Boolean(user && user.emailVerified && user.email === ROOT_ADMIN_EMAIL);
+    if (!isAdmin) {
+      res.status(403).json({ error: "Chỉ Quản trị viên đã xác thực mới có quyền đồng bộ dữ liệu." });
       return;
     }
 
     const scan = scanSeedCountsAndMedia();
-    edgeStore.examsCount = scan.examsCount;
-    edgeStore.questionsCount = scan.questionsCount;
-    edgeStore.learnersCount = scan.learnersCount;
-    edgeStore.pendingExternalUrls = scan.externalUrls;
+    const extraUrls = Array.isArray(req.body?.mediaUrls)
+      ? (req.body.mediaUrls as unknown[]).filter(
+          (u): u is string => typeof u === "string" && isSafeHttpsUrl(u),
+        )
+      : [];
+    const mergedUrls = Array.from(new Set([...scan.externalUrls, ...extraUrls]));
+
+    edgeStore.examsCount = Math.max(scan.examsCount, edgeStore.canonicalLibrary?.exams.length || 0);
+    edgeStore.questionsCount = Math.max(
+      scan.questionsCount,
+      edgeStore.canonicalLibrary?.questions.length || 0,
+    );
+    edgeStore.pendingExternalUrls = mergedUrls;
     saveEdgeStore(edgeStore);
 
     res.json({
       ok: true,
-      examsSeeded: scan.examsCount,
-      questionsSeeded: scan.questionsCount,
-      learnersSeeded: scan.learnersCount,
-      message: `Đã đồng bộ ${scan.examsCount} bộ đề (${scan.questionsCount} câu hỏi) và ${scan.learnersCount} hồ sơ học sinh chuẩn bị cho D1.`,
+      examsSeeded: edgeStore.examsCount,
+      questionsSeeded: edgeStore.questionsCount,
+      learnersSeeded: edgeStore.learnersCount,
+      mediaRegistered: mergedUrls.length,
+      message: `Đã đồng bộ ${edgeStore.examsCount} bộ đề (${edgeStore.questionsCount} câu hỏi) và ${mergedUrls.length} tài nguyên media.`,
     });
   });
 
   app.post("/api/cf/admin/mirror-media", async (req, res) => {
-    const user = await verifyBearerUser(req.headers.authorization);
-    if (!user || !user.emailVerified || user.email !== ROOT_ADMIN_EMAIL) {
-      res.status(403).json({ error: "Chỉ Quản trị viên đã xác thực mới có quyền đồng bộ R2 Media." });
+    const tokenCheck = checkLocalAdminToken(req);
+    const user = tokenCheck.valid ? null : await verifyBearerUser(req.headers.authorization);
+    const isAdmin =
+      tokenCheck.valid || Boolean(user && user.emailVerified && user.email === ROOT_ADMIN_EMAIL);
+    if (!isAdmin) {
+      res.status(403).json({ error: "Chỉ Quản trị viên đã xác thực mới có quyền đồng bộ media." });
       return;
     }
 
     const limit = Math.min(50, Math.max(1, Number(req.body?.limit || 30)));
     const scan = scanSeedCountsAndMedia();
+    const candidatePool = Array.from(
+      new Set([...edgeStore.pendingExternalUrls, ...scan.externalUrls]),
+    );
     const alreadyMirrored = new Set(edgeStore.mediaAssets.map((a) => a.sourceUrl));
-    const candidates = scan.externalUrls.filter((u) => !alreadyMirrored.has(u)).slice(0, limit);
+    const candidates = candidatePool.filter((u) => !alreadyMirrored.has(u)).slice(0, limit);
 
     fs.mkdirSync(R2_MIRROR_DIR, { recursive: true });
     let mirroredCount = 0;
-    let skippedCount = scan.externalUrls.length - candidates.length;
+    const skippedCount = candidatePool.length - candidates.length;
     let failedCount = 0;
 
     for (const sourceUrl of candidates) {
@@ -569,15 +593,27 @@ async function startServer() {
         continue;
       }
       try {
-        const resp = await fetch(sourceUrl, { signal: AbortSignal.timeout(8000) });
+        const resp = await fetch(sourceUrl, {
+          redirect: "error",
+          signal: AbortSignal.timeout(8000),
+        });
         if (!resp.ok) {
           failedCount++;
           continue;
         }
+        const respType = (resp.headers.get("content-type") || "").toLowerCase();
+        if (respType && !respType.startsWith("image/") && !respType.startsWith("audio/")) {
+          failedCount++;
+          continue;
+        }
         const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.byteLength <= 0 || buf.byteLength > 10 * 1024 * 1024) {
+          failedCount++;
+          continue;
+        }
         const sha256 = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
         const rawExt = path.extname(new URL(sourceUrl).pathname).toLowerCase();
-        const safeExt = [".png", ".jpg", ".jpeg", ".webp", ".svg", ".mp3", ".wav", ".m4a"].includes(
+        const safeExt = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".m4a"].includes(
           rawExt,
         )
           ? rawExt
@@ -590,17 +626,29 @@ async function startServer() {
         }
         fs.writeFileSync(localPath, buf);
 
+        const localUrl = `/api/files/${filename}`;
         const objectKey = `exams/mirrored/${filename}`;
         edgeStore.mediaAssets.push({
           id: `asset-${sha256}`,
           objectKey,
           sourceUrl,
-          r2Url: `/api/cf/media/${filename}`,
+          r2Url: localUrl,
           sha256,
           sizeBytes: buf.byteLength,
-          contentType: resp.headers.get("content-type") || "image/png",
+          contentType: respType || "image/png",
           mirroredAt: new Date().toISOString(),
         });
+
+        if (edgeStore.canonicalLibrary?.questions) {
+          for (const q of edgeStore.canonicalLibrary.questions) {
+            if (Array.isArray(q.mediaUrls)) {
+              q.mediaUrls = q.mediaUrls.map((u) => (u === sourceUrl ? localUrl : u));
+            }
+            if (typeof q.content === "string" && q.content.includes(sourceUrl)) {
+              q.content = q.content.split(sourceUrl).join(localUrl);
+            }
+          }
+        }
         mirroredCount++;
       } catch {
         failedCount++;
@@ -610,7 +658,7 @@ async function startServer() {
     saveEdgeStore(edgeStore);
     res.json({
       ok: true,
-      scannedUrls: scan.externalUrls.length,
+      scannedUrls: candidatePool.length,
       mirroredCount,
       skippedCount,
       failedCount,
@@ -619,7 +667,7 @@ async function startServer() {
         r2Url: a.r2Url,
         objectKey: a.objectKey,
       })),
-      message: `Quét ${scan.externalUrls.length} tài nguyên ngoài: đã mirror mới ${mirroredCount} tệp về kho R2 (bỏ qua ${skippedCount}, lỗi ${failedCount}).`,
+      message: `Quét ${candidatePool.length} tài nguyên ngoài: đã lưu mới ${mirroredCount} tệp về kho lưu trữ nội bộ (bỏ qua ${skippedCount}, lỗi ${failedCount}).`,
     });
   });
 
@@ -632,6 +680,8 @@ async function startServer() {
       return;
     }
     res.setHeader("Cache-Control", "public, max-age=86400");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
     res.sendFile(resolved);
   });
 
@@ -728,7 +778,7 @@ async function startServer() {
 
   app.get("/api/items", (_req, res) => {
     const items = Array.isArray(edgeStore.edgeItems) ? edgeStore.edgeItems : [];
-    res.json({ source: "D1_DATABASE", data: items });
+    res.json({ data: items });
   });
 
   app.post("/api/items", (req, res) => {
@@ -833,15 +883,24 @@ async function startServer() {
           return;
         }
         const file = fileEntry as File;
-        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) || "upload.bin";
+        const ext = path.extname(file.name).toLowerCase();
+        if (!ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
+          res.status(400).json({ error: "Định dạng tệp không được hỗ trợ (chỉ cho phép PNG, JPG, WEBP, GIF, MP3, WAV, M4A, PDF)." });
+          return;
+        }
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) || `upload${ext}`;
         const filename = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safeName}`;
         const resolved = path.resolve(R2_MIRROR_DIR, filename);
         if (!resolved.startsWith(R2_MIRROR_DIR + path.sep)) {
           res.status(400).json({ error: "Invalid filename" });
           return;
         }
-        fs.mkdirSync(R2_MIRROR_DIR, { recursive: true });
         const buf = Buffer.from(await file.arrayBuffer());
+        if (buf.byteLength <= 0 || buf.byteLength > 10 * 1024 * 1024) {
+          res.status(400).json({ error: "Dung lượng tệp vượt quá giới hạn 10MB." });
+          return;
+        }
+        fs.mkdirSync(R2_MIRROR_DIR, { recursive: true });
         fs.writeFileSync(resolved, buf);
         const fileKey = `uploads/${filename}`;
         res.json({
@@ -976,8 +1035,8 @@ async function startServer() {
       res.status(404).json({ error: "Phòng học không tồn tại." });
       return;
     }
-    const studentId = String(req.body?.studentId || user.uid);
-    const studentName = String(req.body?.studentName || user.name);
+    const studentId = user.uid;
+    const studentName = sanitizePromptText(req.body?.studentName || user.name, 120) || user.name;
     const checkedInAt = new Date().toISOString();
     if (!session.attendees.some((a) => a.studentId === studentId)) {
       session.attendees.push({ studentId, studentName, checkedInAt });
@@ -994,10 +1053,14 @@ async function startServer() {
       res.status(401).json({ error: "Yêu cầu đăng nhập Google để tạo mã mời QR." });
       return;
     }
-    const studentCode = String(req.body?.studentCode || "").trim().toUpperCase();
-    const classCodeHash = String(req.body?.classCodeHash || "ryo9xp").trim().toLowerCase();
-    const studentName = String(req.body?.studentName || "").trim();
-    const tenantId = String(req.body?.tenantId || "tks-national");
+    if (!checkRateLimit(`qr-invite:${user.uid}`, 20)) {
+      res.status(429).json({ error: "Vượt giới hạn tạo mã mời trong phút." });
+      return;
+    }
+    const studentCode = sanitizePromptText(req.body?.studentCode, 40).toUpperCase();
+    const classCodeHash = sanitizePromptText(req.body?.classCodeHash || "ryo9xp", 64).toLowerCase() || "ryo9xp";
+    const studentName = sanitizePromptText(req.body?.studentName, 120);
+    const tenantId = sanitizePromptText(req.body?.tenantId || "tks-national", 64) || "tks-national";
 
     if (!studentCode) {
       res.status(400).json({ error: "Thiếu mã học sinh." });
@@ -1026,12 +1089,23 @@ async function startServer() {
       res.status(401).json({ error: "Yêu cầu đăng nhập Gmail để liên kết hồ sơ con." });
       return;
     }
-    const token = String(req.body?.token || "").trim().toUpperCase();
+    if (!checkRateLimit(`qr-link:${user.uid}`, 15)) {
+      res.status(429).json({ error: "Thử mã mời quá nhiều lần. Vui lòng đợi 1 phút." });
+      return;
+    }
+    const token = sanitizePromptText(req.body?.token, 64).toUpperCase();
     const found = edgeStore.qrInvites.find((inv) => inv.token === token);
     if (!found || new Date(found.expiresAt).getTime() < Date.now()) {
       res.status(404).json({ error: "Mã mời QR không hợp lệ hoặc đã hết hạn." });
       return;
     }
+    if (found.usedByUid && found.usedByUid !== user.uid) {
+      res.status(409).json({ error: "Mã mời QR này đã được liên kết bởi một tài khoản phụ huynh khác." });
+      return;
+    }
+    found.usedByUid = user.uid;
+    found.usedAt = new Date().toISOString();
+    saveEdgeStore(edgeStore);
     res.json({
       ok: true,
       studentCode: found.studentCode,
@@ -1117,7 +1191,9 @@ async function startServer() {
     }
     const tenantId = String(req.body?.tenantId || "tks-national");
     const module =
-      req.body?.module === "azota_exam" || req.body?.module === "live_classroom"
+      req.body?.module === "eureka_exam" ||
+      req.body?.module === "azota_exam" ||
+      req.body?.module === "live_classroom"
         ? req.body.module
         : "vnedu_parent";
     const targetOrigin = String(req.body?.targetOrigin || "");
@@ -1364,23 +1440,30 @@ async function startServer() {
   // AI ENDPOINTS WITH TWO-TIER CACHE & TOKEN OPTIMIZATION
   // ===========================================================================
 
-  // 1. Gia sư AI Socratic RAG 3 Nấc (Cached + Model Tiered)
+  // 1. Gia sư AI Socratic RAG 3 Nấc
   app.post("/api/ai-tutor", async (req, res) => {
     try {
+      const user = await verifyBearerUser(req.headers.authorization);
+      const rateKey = user?.uid || req.ip || "anon";
+      if (!checkRateLimit(`ai-tutor:${rateKey}`, 25)) {
+        res.status(429).json({ error: "Bạn đang hỏi quá nhanh. Vui lòng đợi 1 phút rồi thử lại." });
+        return;
+      }
+
       const body = (req.body || {}) as AiTutorRequestBody;
-      const basePrompt = (body.prompt || "").trim();
-      const followUp = (body.followUpMessage || "").trim();
+      const basePrompt = sanitizePromptText(body.prompt, 4000);
+      const followUp = sanitizePromptText(body.followUpMessage, 1500);
 
       if (!basePrompt && !followUp) {
         res.status(400).json({ error: "Thiếu nội dung câu hỏi hoặc prompt Gia sư AI." });
         return;
       }
 
-      // Check deterministic SHA-256 cache for initial Socratic 3-step hint
-      const isInitialHint = !followUp && Boolean(body.question?.id);
+      const safeQuestionId = sanitizePromptText(body.question?.id, 120);
+      const isInitialHint = !followUp && Boolean(safeQuestionId);
       const cacheKey = crypto
         .createHash("sha256")
-        .update(`${body.question?.id || ""}::${basePrompt}`)
+        .update(`${safeQuestionId}::${basePrompt}`)
         .digest("hex");
 
       if (isInitialHint && edgeStore.aiCache[cacheKey]) {
@@ -1388,7 +1471,7 @@ async function startServer() {
         hit.hitCount += 1;
         hit.tokensSaved += 650;
         saveEdgeStore(edgeStore);
-        res.json({ reply: hit.reply, cached: true, model: hit.model });
+        res.json({ reply: sanitizeAiMarkdownOutput(hit.reply) });
         return;
       }
 
@@ -1401,29 +1484,38 @@ Nguyên tắc sư phạm BẮT BUỘC:
    - Nấc 2 (Câu hỏi gợi mở): Đặt 1–2 câu hỏi dẫn dắt ngắn giúp học sinh tự nhớ lại công thức/định lý của dạng toán.
    - Nấc 3 (Hướng biến đổi & Bẫy phòng thi): Nêu bước biến đổi mấu chốt và cảnh báo bẫy hay sai — KHÔNG tiết lộ thẳng chữ cái đáp án cuối (A/B/C/D) ở lượt gợi ý đầu tiên trừ khi học sinh hỏi tiếp để kiểm tra hoặc yêu cầu chốt đáp án.
 3. Ở các lượt hỏi tiếp theo (follow-up), giải đáp trực tiếp vào vướng mắc học sinh vừa nêu, và nếu học sinh đã thử trả lời hoặc yêu cầu chốt thì xác nhận/chữa chi tiết bước tính.
-4. Mọi biểu thức toán học PHẢI bọc trong LaTeX inline $...$ hoặc block $$...$$ chuẩn KaTeX (không dùng \\vec{{x}}, luôn dùng \\vec{x}).`;
+4. Mọi biểu thức toán học PHẢI bọc trong LaTeX inline $...$ hoặc block $$...$$ chuẩn KaTeX (không dùng \\vec{{x}}, luôn dùng \\vec{x}).
+${AI_GUARDRAIL_SYSTEM_RULE}`;
 
       const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
       if (basePrompt) {
-        contents.push({ role: "user", parts: [{ text: basePrompt }] });
+        contents.push({
+          role: "user",
+          parts: [{ text: wrapUntrustedBlock("student_prompt", basePrompt, 4000) }],
+        });
       }
       if (Array.isArray(body.conversationHistory)) {
-        for (const turn of body.conversationHistory) {
-          if (!turn?.text?.trim()) continue;
+        for (const turn of body.conversationHistory.slice(-10)) {
+          const text = sanitizePromptText(turn?.text, 1500);
+          if (!text) continue;
+          const isModel = turn.role === "assistant";
           contents.push({
-            role: turn.role === "assistant" ? "model" : "user",
-            parts: [{ text: turn.text.trim() }],
+            role: isModel ? "model" : "user",
+            parts: [{ text: isModel ? text : wrapUntrustedBlock("student_followup", text, 1500) }],
           });
         }
       }
       if (followUp) {
         contents.push({
           role: "user",
-          parts: [{ text: `Câu hỏi tiếp theo của học sinh: ${followUp}` }],
+          parts: [
+            {
+              text: `Câu hỏi tiếp theo của học sinh:\n${wrapUntrustedBlock("student_followup", followUp, 1500)}`,
+            },
+          ],
         });
       }
 
-      // Model tiering: Flash-Lite (MINIMAL thinking) for short follow-ups; Hydrogen (LOW thinking) for initial 3-step hints
       const useLite = Boolean(followUp && followUp.length < 180);
       const modelName = useLite ? "gemini-3.1-flash-lite" : "gemini-4-hydrogen";
       const thinkingLevel = useLite ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
@@ -1450,10 +1542,10 @@ Nguyên tắc sư phạm BẮT BUỘC:
           const delta = chunk.text || "";
           if (delta) {
             fullText += delta;
-            res.write(`data: ${JSON.stringify({ delta, model: modelName })}\n\n`);
+            res.write(`data: ${JSON.stringify({ delta })}\n\n`);
           }
         }
-        const trimmed = fullText.trim();
+        const trimmed = sanitizeAiMarkdownOutput(fullText);
         if (isInitialHint && trimmed) {
           edgeStore.aiCache[cacheKey] = {
             reply: trimmed,
@@ -1464,7 +1556,7 @@ Nguyên tắc sư phạm BẮT BUỘC:
           };
           saveEdgeStore(edgeStore);
         }
-        res.write(`data: ${JSON.stringify({ done: true, reply: trimmed, model: modelName })}\n\n`);
+        res.write(`data: ${JSON.stringify({ done: true, reply: trimmed })}\n\n`);
         res.end();
         return;
       }
@@ -1478,7 +1570,7 @@ Nguyên tắc sư phạm BẮT BUỘC:
         },
       });
 
-      const replyText = (response.text || "").trim();
+      const replyText = sanitizeAiMarkdownOutput(response.text || "");
       if (!replyText) {
         res.status(502).json({ error: "Gia sư AI chưa trả về nội dung hợp lệ." });
         return;
@@ -1495,7 +1587,7 @@ Nguyên tắc sư phạm BẮT BUỘC:
         saveEdgeStore(edgeStore);
       }
 
-      res.json({ reply: replyText, cached: false, model: modelName });
+      res.json({ reply: replyText });
     } catch (error) {
       console.error("[/api/ai-tutor] Error:", error);
       const message = error instanceof Error ? error.message : "Lỗi máy chủ Gia sư AI.";
@@ -1511,19 +1603,29 @@ Nguyên tắc sư phạm BẮT BUỘC:
   // 2. Xưởng Biên Soạn: Tái tạo / Biến đổi tham số / Phối trộn liên chủ đề câu hỏi
   app.post("/api/ai-remix-question", async (req, res) => {
     try {
+      const user = await verifyBearerUser(req.headers.authorization);
+      const rateKey = user?.uid || req.ip || "anon";
+      if (!checkRateLimit(`ai-remix:${rateKey}`, 15)) {
+        res.status(429).json({ error: "Vượt giới hạn tốc độ biên soạn AI trong phút." });
+        return;
+      }
+
       const body = (req.body || {}) as AiRemixRequestBody;
-      if (!body.sourceQuestion?.content) {
+      const sourceContent = sanitizePromptText(body.sourceQuestion?.content, 4000);
+      if (!sourceContent) {
         res.status(400).json({ error: "Thiếu nội dung câu hỏi gốc để tái tạo." });
         return;
       }
 
       const ai = getGeminiClient();
-      const targetFormat = body.targetFormat || body.sourceQuestion.format || "mcq";
-      const targetDifficulty = body.targetDifficulty || body.sourceQuestion.difficulty || "van_dung";
+      const targetFormat = sanitizePromptText(body.targetFormat || body.sourceQuestion.format || "mcq", 32);
+      const targetDifficulty = sanitizePromptText(body.targetDifficulty || body.sourceQuestion.difficulty || "van_dung", 32);
+      const secondTopic = sanitizePromptText(body.secondTopic, 160);
+      const teacherNote = sanitizePromptText(body.teacherNote, 1000);
 
       const modeInstruction =
         body.remixMode === "cross_topic_synthesis"
-          ? `PHỐI TRỘN LIÊN CHỦ ĐỀ: Kết hợp dạng toán gốc ("${body.sourceQuestion.questionCategory || body.sourceQuestion.topic || ""}") với chủ đề thứ hai: "${body.secondTopic || "Cực trị / Xác suất"}", tạo ra câu hỏi mới có tính tích hợp liên chuyên đề chuẩn cấu trúc Bộ GD&ĐT 2025-2026.`
+          ? `PHỐI TRỘN LIÊN CHỦ ĐỀ: Kết hợp dạng toán gốc ("${sanitizePromptText(body.sourceQuestion.questionCategory || body.sourceQuestion.topic || "", 120)}") với chủ đề thứ hai: "${secondTopic || "Cực trị / Xác suất"}", tạo ra câu hỏi mới có tính tích hợp liên chuyên đề chuẩn cấu trúc Bộ GD&ĐT 2025-2026.`
           : body.remixMode === "format_transform"
             ? `CHUYỂN ĐỔI ĐỊNH DẠNG: Chuyển đổi bài toán gốc sang định dạng "${targetFormat}" (nếu là true_false phải có đủ 4 mệnh đề a, b, c, d có đúng và có sai; nếu là short_answer thì đáp số là số nguyên hoặc số thập phân gọn tối đa 4 ký tự).`
             : `TÁI TẠO BIẾN THỂ MỚI: Thay đổi số liệu, hàm số hoặc ngữ cảnh thực tế nhưng giữ nguyên bản chất phương pháp giải để chống học vẹt.`;
@@ -1534,13 +1636,12 @@ Hãy tạo 1 câu hỏi MỚI hoàn toàn chính xác về mặt toán học/kho
 NHIỆM VỤ: ${modeInstruction}
 Định dạng đầu ra yêu cầu: "${targetFormat}"
 Mức độ Bloom mục tiêu: "${targetDifficulty}"
-${body.teacherNote ? `Yêu cầu bổ sung của Giáo viên: ${body.teacherNote}` : ""}
+${teacherNote ? `Yêu cầu bổ sung của Giáo viên:\n${wrapUntrustedBlock("teacher_note", teacherNote, 1000)}` : ""}
 
-CÂU HỎI GỐC:
-- Môn: ${body.sourceQuestion.subjectId}
-- Khối: ${body.sourceQuestion.grade || "GRADE_12"} | Chương: ${body.sourceQuestion.chapter || ""} | Bài: ${body.sourceQuestion.topic || ""}
-- Nội dung: ${body.sourceQuestion.content}
-- Lời giải gốc tham khảo: ${body.sourceQuestion.explanation || ""}
+CÂU HỎI GỐC (${sanitizePromptText(body.sourceQuestion.subjectId, 32)} | ${sanitizePromptText(body.sourceQuestion.grade || "GRADE_12", 32)}):
+${wrapUntrustedBlock("source_question", sourceContent, 4000)}
+Lời giải gốc tham khảo:
+${wrapUntrustedBlock("source_explanation", body.sourceQuestion.explanation || "", 4000)}
 
 QUY TẮC BẮT BUỘC:
 1. Tất cả công thức toán học viết bằng LaTeX inline $...$ chuẩn KaTeX (ví dụ $\\vec{u}$, $\\dfrac{a}{b}$).
@@ -1553,6 +1654,7 @@ QUY TẮC BẮT BUỘC:
         model: "gemini-4-hydrogen",
         contents: prompt,
         config: {
+          systemInstruction: `Chuyên gia Khảo thí Toán Khai Sáng.\n${AI_GUARDRAIL_SYSTEM_RULE}`,
           thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
           responseMimeType: "application/json",
           responseSchema: {
@@ -1603,7 +1705,7 @@ QUY TẮC BẮT BUỘC:
         },
       });
 
-      const parsed = JSON.parse(response.text || "{}");
+      const parsed = sanitizeAiStructuredValue(JSON.parse(response.text || "{}"));
       res.json({ remixedQuestion: parsed });
     } catch (error) {
       console.error("[/api/ai-remix-question] Error:", error);
@@ -1612,19 +1714,25 @@ QUY TẮC BẮT BUỘC:
     }
   });
 
-  // 3. Chấm điểm tự động bằng AI (Pre-filtered để tiết kiệm 60–80% input token)
+  // 3. Chấm điểm tự động bằng AI (Pre-filtered + Validated)
   app.post("/api/ai-grade-submission", async (req, res) => {
     try {
+      const user = await verifyBearerUser(req.headers.authorization);
+      const rateKey = user?.uid || req.ip || "anon";
+      if (!checkRateLimit(`ai-grade:${rateKey}`, 20)) {
+        res.status(429).json({ error: "Vượt giới hạn tốc độ chấm bài AI trong phút." });
+        return;
+      }
+
       const body = (req.body || {}) as AiGradeRequestBody;
       if (!Array.isArray(body.questionsSummary) || body.questionsSummary.length === 0) {
         res.status(400).json({ error: "Thiếu dữ liệu bài làm để AI chấm điểm." });
         return;
       }
 
-      // Deterministic pre-filter: strip exact-match objective questions before sending to Gemini
-      const wrongOrOpenItems = body.questionsSummary.filter((item) => {
-        const stu = (item.studentAnswer || "").trim().replace(",", ".").toLowerCase();
-        const can = (item.canonicalAnswer || "").trim().replace(",", ".").toLowerCase();
+      const wrongOrOpenItems = body.questionsSummary.slice(0, 60).filter((item) => {
+        const stu = String(item.studentAnswer || "").trim().replace(",", ".").toLowerCase();
+        const can = String(item.canonicalAnswer || "").trim().replace(",", ".").toLowerCase();
         return !stu || !can || stu !== can;
       });
       const itemsForAi =
@@ -1634,28 +1742,28 @@ QUY TẮC BẮT BUỘC:
       const summaryText = itemsForAi
         .map(
           (item) =>
-            `Câu ${item.index}: ${item.content}\n- Học sinh làm: ${item.studentAnswer || "Chưa trả lời"}\n- Đáp án chuẩn Thầy duyệt: ${item.canonicalAnswer}\n- Lời giải chuẩn: ${item.canonicalExplanation}`,
+            `Câu ${Number(item.index) || 1}: ${sanitizePromptText(item.content, 1000)}\n- Bài làm học sinh: ${wrapUntrustedBlock("student_answer", item.studentAnswer || "Chưa trả lời", 500)}\n- Đáp án chuẩn: ${sanitizePromptText(item.canonicalAnswer, 300)}\n- Lời giải chuẩn: ${sanitizePromptText(item.canonicalExplanation, 1000)}`,
         )
         .join("\n\n");
 
+      const safeAutoScore = Math.min(10, Math.max(0, Number(body.autoScore10 || 0) || 0));
       const prompt = `Bạn là Trợ lý Chấm bài Học thuật của thầy cô trên Toán Khai Sáng.
-Hãy đánh giá bài làm "${body.assignmentTitle}" của học sinh ${body.studentName} dựa TUYỆT ĐỐI vào Kho Đáp án Chuẩn đã được giáo viên phê duyệt dưới đây.
+Hãy đánh giá bài làm "${sanitizePromptText(body.assignmentTitle, 200)}" của học sinh "${sanitizePromptText(body.studentName, 120)}" dựa TUYỆT ĐỐI vào Kho Đáp án Chuẩn đã được giáo viên phê duyệt dưới đây.
 
-Điểm trắc nghiệm máy đã chấm: ${body.autoScore10}/10 (Tổng ${body.questionsSummary.length} câu, trong đó ${wrongOrOpenItems.length} câu cần phân tích lỗi/tự luận).
+Điểm trắc nghiệm máy đã chấm: ${safeAutoScore}/10 (Tổng ${body.questionsSummary.length} câu, trong đó ${wrongOrOpenItems.length} câu cần phân tích lỗi/tự luận).
 Bài giải trình bày / giải thích tự luận thêm của học sinh:
-"""
-${body.essayExplanation || "(Học sinh không ghi thêm bài giải tự luận)"}
-"""
+${wrapUntrustedBlock("student_essay", body.essayExplanation || "(Học sinh không ghi thêm bài giải tự luận)", 4000)}
 
 CÁC CÂU CẦN PHÂN TÍCH & ĐÁP ÁN CHUẨN THẦY DUYỆT:
 ${summaryText}
 
-Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10 có tính thêm mức độ hợp lý của bài trình bày tự luận nếu có), chỉ ra rõ điểm mạnh, lỗi sai tư duy cần khắc phục và lời khuyên bước tiếp theo. Mọi công thức toán viết bằng LaTeX $...$.`;
+Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10), chỉ ra rõ điểm mạnh, lỗi sai tư duy cần khắc phục và lời khuyên bước tiếp theo. Mọi công thức toán viết bằng LaTeX $...$.`;
 
       const response = await ai.models.generateContent({
         model: "gemini-4-hydrogen",
         contents: prompt,
         config: {
+          systemInstruction: `Trợ lý Chấm bài Học thuật. Chấm điểm khách quan đúng đáp án chuẩn.\n${AI_GUARDRAIL_SYSTEM_RULE}`,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: "application/json",
           responseSchema: {
@@ -1669,7 +1777,7 @@ Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10 có tính thêm mức �
         },
       });
 
-      const parsed = JSON.parse(response.text || "{}");
+      const parsed = validateAiGradeResult(JSON.parse(response.text || "{}"), safeAutoScore);
       res.json(parsed);
     } catch (error) {
       console.error("[/api/ai-grade-submission] Error:", error);
@@ -1681,19 +1789,44 @@ Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10 có tính thêm mức �
   // 4. Cổng gửi báo cáo Phụ huynh
   app.post("/api/parent-report/dispatch", async (req, res) => {
     try {
+      const user = await verifyBearerUser(req.headers.authorization);
+      const rateKey = user?.uid || req.ip || "anon";
+      if (!checkRateLimit(`parent-dispatch:${rateKey}`, 10)) {
+        res.status(429).json({ error: "Gửi phiếu liên lạc quá nhanh. Vui lòng đợi 1 phút." });
+        return;
+      }
+
       const body = (req.body || {}) as ParentDispatchRequestBody;
-      if (!body.reportId || !body.studentName) {
+      const studentName = sanitizeSingleLineHeaderText(body.studentName, 120);
+      const classroomName = sanitizeSingleLineHeaderText(body.classroomName, 120);
+      if (!body.reportId || !studentName) {
         res.status(400).json({ error: "Thiếu thông tin phiếu báo cáo học sinh." });
         return;
       }
 
-      const subject = `[Toán Khai Sáng] Phiếu đánh giá học tập của em ${body.studentName} - ${body.classroomName}`;
-      const messageText = `Kính gửi Phụ huynh em ${body.studentName} (${body.classroomName}),\n• Điểm trung bình hiện tại: ${body.avgScore10}/10\n${body.strengths ? `• Điểm mạnh: ${body.strengths}\n` : ""}${body.weaknesses ? `• Cần rèn thêm: ${body.weaknesses}\n` : ""}• Nhận xét của Thầy/Cô: ${body.teacherComment}\n• Xem phiếu chi tiết tại: ${body.reportUrl}`;
+      const parentEmail = String(body.parentEmail || "").trim();
+      if (parentEmail && !isValidEmailAddress(parentEmail)) {
+        res.status(400).json({ error: "Địa chỉ email phụ huynh không hợp lệ." });
+        return;
+      }
+      const safeReportUrl = isSafeHttpOrRelativeUrl(body.reportUrl)
+        ? String(body.reportUrl).trim()
+        : "";
+      const avgScore10 = Math.min(10, Math.max(0, Number(body.avgScore10 || 0) || 0));
+      const strengths = sanitizePromptText(body.strengths, 1000);
+      const weaknesses = sanitizePromptText(body.weaknesses, 1000);
+      const teacherComment = sanitizePromptText(body.teacherComment, 3000);
+
+      const subject = sanitizeSingleLineHeaderText(
+        `[Toán Khai Sáng] Phiếu đánh giá học tập của em ${studentName}${classroomName ? ` - ${classroomName}` : ""}`,
+        180,
+      );
+      const messageText = `Kính gửi Phụ huynh em ${studentName}${classroomName ? ` (${classroomName})` : ""},\n• Điểm trung bình hiện tại: ${avgScore10}/10\n${strengths ? `• Điểm mạnh: ${strengths}\n` : ""}${weaknesses ? `• Cần rèn thêm: ${weaknesses}\n` : ""}• Nhận xét của Thầy/Cô: ${teacherComment}\n${safeReportUrl ? `• Xem phiếu chi tiết tại: ${safeReportUrl}` : ""}`;
 
       let emailDispatched = false;
       const resendKey = process.env.RESEND_API_KEY;
       const resendFrom = process.env.RESEND_FROM_EMAIL;
-      if (resendKey && resendFrom && body.parentEmail) {
+      if (resendKey && resendFrom && parentEmail && isValidEmailAddress(parentEmail)) {
         const resp = await fetch("https://api.resend.com/emails", {
           method: "POST",
           headers: {
@@ -1702,7 +1835,7 @@ Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10 có tính thêm mức �
           },
           body: JSON.stringify({
             from: resendFrom,
-            to: [body.parentEmail],
+            to: [parentEmail],
             subject,
             text: messageText,
           }),
@@ -1710,7 +1843,7 @@ Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10 có tính thêm mức �
         emailDispatched = resp.ok;
       }
 
-      const mailtoUrl = `mailto:${encodeURIComponent(body.parentEmail || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(messageText)}`;
+      const mailtoUrl = `mailto:${encodeURIComponent(parentEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(messageText)}`;
 
       res.json({
         emailDispatched,
@@ -1724,9 +1857,16 @@ Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10 có tính thêm mức �
     }
   });
 
-  // 5. AI Soạn Giáo Án Chuẩn Công Văn 5512 (Phụ lục IV) + SHA-256 Edge Curriculum Cache
+  // 5. AI Soạn Giáo Án Chuẩn Công Văn 5512 (Phụ lục IV)
   app.post("/api/ai-lesson-plan", async (req, res) => {
     try {
+      const user = await verifyBearerUser(req.headers.authorization);
+      const rateKey = user?.uid || req.ip || "anon";
+      if (!checkRateLimit(`ai-lesson:${rateKey}`, 10)) {
+        res.status(429).json({ error: "Vượt giới hạn tốc độ soạn giáo án AI trong phút." });
+        return;
+      }
+
       const body = (req.body || {}) as {
         subjectName?: string;
         gradeLevel?: string;
@@ -1735,16 +1875,16 @@ Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10 có tính thêm mức �
         durationPeriods?: number;
         teacherNote?: string;
       };
-      const lessonTitle = String(body.lessonTitle || "").trim();
+      const lessonTitle = sanitizePromptText(body.lessonTitle, 200);
       if (!lessonTitle) {
         res.status(400).json({ error: "Vui lòng nhập Tên bài học để AI soạn giáo án CV 5512." });
         return;
       }
-      const subjectName = String(body.subjectName || "Toán học").trim();
-      const gradeLevel = String(body.gradeLevel || "Lớp 12").trim();
-      const textbookSeries = String(body.textbookSeries || "Kết nối tri thức với cuộc sống").trim();
-      const durationPeriods = Math.max(1, Math.min(6, Number(body.durationPeriods || 2)));
-      const teacherNote = String(body.teacherNote || "").trim();
+      const subjectName = sanitizePromptText(body.subjectName || "Toán học", 80) || "Toán học";
+      const gradeLevel = sanitizePromptText(body.gradeLevel || "Lớp 12", 40) || "Lớp 12";
+      const textbookSeries = sanitizePromptText(body.textbookSeries || "Kết nối tri thức với cuộc sống", 120) || "Kết nối tri thức với cuộc sống";
+      const durationPeriods = Math.max(1, Math.min(6, Number(body.durationPeriods || 2) || 2));
+      const teacherNote = sanitizePromptText(body.teacherNote, 1000);
 
       const cacheKey = crypto
         .createHash("sha256")
@@ -1758,7 +1898,9 @@ Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10 có tính thêm mức �
         cachedEntry.hitCount += 1;
         cachedEntry.tokensSaved += 1800;
         saveEdgeStore(edgeStore);
-        const parsedCached = JSON.parse(cachedEntry.reply) as Record<string, unknown>;
+        const parsedCached = sanitizeAiStructuredValue(
+          JSON.parse(cachedEntry.reply) as Record<string, unknown>,
+        );
         res.json({
           lessonPlan: {
             ...parsedCached,
@@ -1767,8 +1909,6 @@ Hãy chấm điểm gợi ý (aiScore10 từ 0 đến 10 có tính thêm mức �
             textbookSeries,
             lessonTitle,
             durationPeriods,
-            cached: true,
-            model: cachedEntry.model,
           },
         });
         return;
@@ -1784,7 +1924,7 @@ THÔNG TIN BÀI DẠY:
 - Bộ sách giáo khoa (GDPT 2018): ${textbookSeries}
 - Tên bài học: ${lessonTitle}
 - Thời lượng: ${durationPeriods} tiết (${durationPeriods * 45} phút)
-${teacherNote ? `- Lưu ý thêm của giáo viên: ${teacherNote}` : ""}
+${teacherNote ? `- Lưu ý thêm của giáo viên:\n${wrapUntrustedBlock("teacher_note", teacherNote, 1000)}` : ""}
 
 YÊU CẦU ĐẦU RA CHUẨN MỰC:
 1. Phần Mục tiêu gồm 3 ý tách bạch: Kiến thức, Năng lực (năng lực đặc thù + năng lực chung), Phẩm chất.
@@ -1816,6 +1956,7 @@ YÊU CẦU ĐẦU RA CHUẨN MỰC:
         model: "gemini-4-hydrogen",
         contents: prompt,
         config: {
+          systemInstruction: `Chuyên gia Sư phạm CV 5512.\n${AI_GUARDRAIL_SYSTEM_RULE}`,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: "application/json",
           responseSchema: {
@@ -1871,10 +2012,11 @@ YÊU CẦU ĐẦU RA CHUẨN MỰC:
         },
       });
 
-      const rawJson = (response.text || "").trim();
-      const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+      const parsed = sanitizeAiStructuredValue(
+        JSON.parse((response.text || "").trim() || "{}") as Record<string, unknown>,
+      );
       edgeStore.aiCache[cacheKey] = {
-        reply: rawJson,
+        reply: JSON.stringify(parsed),
         model: "gemini-4-hydrogen",
         hitCount: 1,
         tokensSaved: 0,
@@ -1890,8 +2032,6 @@ YÊU CẦU ĐẦU RA CHUẨN MỰC:
           textbookSeries,
           lessonTitle,
           durationPeriods,
-          cached: false,
-          model: "gemini-4-hydrogen",
         },
       });
     } catch (error) {
@@ -1901,35 +2041,19 @@ YÊU CẦU ĐẦU RA CHUẨN MỰC:
     }
   });
 
-  // 6. AI Tổng Hợp Báo Cáo BGH / Tổ Chuyên Môn / Biên Bản Họp Phụ Huynh (Flash-Lite + Cache)
+  // 6. AI Tổng Hợp Báo Cáo BGH / Tổ Chuyên Môn / Biên Bản Họp Phụ Huynh
   app.post("/api/ai-admin-report", async (req, res) => {
     try {
-      const body = (req.body || {}) as {
-        reportType?: "to_chuyen_mon_tuan" | "ban_giam_hieu_ky" | "bien_ban_hop_phu_huynh";
-        classroomName?: string;
-        academicYear?: string;
-        semester?: string;
-        teacherName?: string;
-        stats?: {
-          totalStudents?: number;
-          submittedCount?: number;
-          avgScore10?: number;
-          excellentCount?: number;
-          goodCount?: number;
-          passCount?: number;
-          failCount?: number;
-          weakTopics?: string[];
-        };
-        teacherNotes?: string;
-      };
+      const user = await verifyBearerUser(req.headers.authorization);
+      const rateKey = user?.uid || req.ip || "anon";
+      if (!checkRateLimit(`ai-report:${rateKey}`, 10)) {
+        res.status(429).json({ error: "Vượt giới hạn tốc độ tổng hợp báo cáo AI trong phút." });
+        return;
+      }
 
-      const reportType = body.reportType || "to_chuyen_mon_tuan";
-      const classroomName = String(body.classroomName || "Lớp học Toán Khai Sáng");
-      const academicYear = String(body.academicYear || "2025-2026");
-      const semester = String(body.semester || "HK2");
-      const teacherName = String(body.teacherName || "Giáo viên bộ môn");
-      const stats = body.stats || {};
-      const teacherNotes = String(body.teacherNotes || "").trim();
+      const cleanInput = sanitizeAdminReportInput(req.body);
+      const { reportType, classroomName, academicYear, semester, teacherName, stats, teacherNotes } =
+        cleanInput;
 
       const cacheKey = crypto
         .createHash("sha256")
@@ -1943,8 +2067,10 @@ YÊU CẦU ĐẦU RA CHUẨN MỰC:
         hit.hitCount += 1;
         hit.tokensSaved += 900;
         saveEdgeStore(edgeStore);
-        const parsed = JSON.parse(hit.reply) as Record<string, unknown>;
-        res.json({ report: { ...parsed, cached: true, model: hit.model } });
+        const parsed = sanitizeAiStructuredValue(
+          JSON.parse(hit.reply) as Record<string, unknown>,
+        );
+        res.json({ report: parsed });
         return;
       }
 
@@ -1962,11 +2088,11 @@ Hãy viết nhanh, súc tích, chuẩn văn phong hành chính giáo dục Việ
 DỮ LIỆU THỰC TẾ ĐO ĐƯỢC TỪ LỚP HỌC:
 - Lớp: ${classroomName} | Năm học: ${academicYear} | Học kỳ: ${semester}
 - Giáo viên phụ trách: ${teacherName}
-- Sĩ số lớp: ${stats.totalStudents ?? 0} | Lượt bài đã chấm/nộp: ${stats.submittedCount ?? 0}
-- Điểm trung bình hiện tại: ${stats.avgScore10 ?? 0}/10
-- Phân loại mức độ (TT 22 / TT 27): Tốt: ${stats.excellentCount ?? 0} | Khá: ${stats.goodCount ?? 0} | Đạt: ${stats.passCount ?? 0} | Chưa đạt (cần phụ đạo): ${stats.failCount ?? 0}
-- Chủ đề / Dạng bài học sinh hay sai nhất: ${(stats.weakTopics || []).join(", ") || "Chưa ghi nhận lỗ hổng lớn"}
-${teacherNotes ? `- Ghi chú riêng của thầy/cô: ${teacherNotes}` : ""}
+- Sĩ số lớp: ${stats.totalStudents} | Lượt bài đã chấm/nộp: ${stats.submittedCount}
+- Điểm trung bình hiện tại: ${stats.avgScore10}/10
+- Phân loại mức độ (TT 22 / TT 27): Tốt: ${stats.excellentCount} | Khá: ${stats.goodCount} | Đạt: ${stats.passCount} | Chưa đạt (cần phụ đạo): ${stats.failCount}
+- Chủ đề / Dạng bài học sinh hay sai nhất: ${stats.weakTopics.join(", ") || "Chưa ghi nhận lỗ hổng lớn"}
+${teacherNotes ? `- Ghi chú riêng của thầy/cô:\n${wrapUntrustedBlock("teacher_notes", teacherNotes, 1200)}` : ""}
 
 YÊU CẦU:
 - Không bịa đặt số liệu ngoài dữ liệu đã cung cấp.
@@ -1976,6 +2102,7 @@ YÊU CẦU:
         model: "gemini-3.1-flash-lite",
         contents: prompt,
         config: {
+          systemInstruction: `Thư ký Tổ Chuyên môn.\n${AI_GUARDRAIL_SYSTEM_RULE}`,
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: "application/json",
           responseSchema: {
@@ -2002,10 +2129,11 @@ YÊU CẦU:
         },
       });
 
-      const rawJson = (response.text || "").trim();
-      const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+      const parsed = sanitizeAiStructuredValue(
+        JSON.parse((response.text || "").trim() || "{}") as Record<string, unknown>,
+      );
       edgeStore.aiCache[cacheKey] = {
-        reply: rawJson,
+        reply: JSON.stringify(parsed),
         model: "gemini-3.1-flash-lite",
         hitCount: 1,
         tokensSaved: 0,
@@ -2018,8 +2146,6 @@ YÊU CẦU:
           ...parsed,
           reportType,
           classroomName,
-          cached: false,
-          model: "gemini-3.1-flash-lite",
         },
       });
     } catch (error) {

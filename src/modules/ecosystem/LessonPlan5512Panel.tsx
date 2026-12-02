@@ -184,7 +184,7 @@ export const LessonPlan5512Panel: React.FC<LessonPlan5512PanelProps> = ({
       setSavedPlans((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
       setStatus({
         type: "ok",
-        text: `Đã lưu giáo án "${saved.lessonTitle}" lên Cloudflare D1 để dùng lại và đồng bộ các thiết bị.`,
+        text: `Đã lưu giáo án "${saved.lessonTitle}" lên kho lưu trữ đám mây để dùng lại và đồng bộ các thiết bị.`,
       });
     } catch (err) {
       setStatus({
@@ -458,11 +458,11 @@ export const LessonPlan5512Panel: React.FC<LessonPlan5512PanelProps> = ({
               CÔNG VĂN 5512/BGDĐT (PHỤ LỤC IV) · TỐI GIẢN GIẤY TỜ HÀNH CHÍNH
             </div>
             <h2 className="text-lg font-extrabold text-slate-900 dark:text-slate-100">
-              AI Soạn Giáo Án 4 Hoạt Động Trong 30 Giây (Có Edge Curriculum Cache)
+              AI Soạn Giáo Án 4 Hoạt Động Trong 30 Giây
             </h2>
           </div>
           <span className="font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-            Free-Tier AI · Không tốn phí
+            Trợ lý Soạn giảng AI
           </span>
         </div>
 
@@ -556,7 +556,7 @@ export const LessonPlan5512Panel: React.FC<LessonPlan5512PanelProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <span className="text-[11px] text-slate-500">
-            Tự động tái sử dụng bản chuẩn từ KV/D1 Cache nếu cùng bài SGK, tiết kiệm tối đa lượt gọi AI.
+            Tự động tái sử dụng khung giáo án chuẩn theo từng bài SGK để tăng tốc phản hồi.
           </span>
           <button
             type="submit"
@@ -579,7 +579,6 @@ export const LessonPlan5512Panel: React.FC<LessonPlan5512PanelProps> = ({
               <div className="text-[11px] font-extrabold text-indigo-700 dark:text-indigo-300">
                 {currentPlan.subjectName} · {currentPlan.gradeLevel} · {currentPlan.textbookSeries} ·{" "}
                 <span className="font-mono">{currentPlan.durationPeriods} tiết</span>
-                {currentPlan.cached ? " · ⚡ Edge Cached" : ""}
               </div>
               <h3 className="text-lg font-extrabold text-slate-900 dark:text-slate-100">
                 {currentPlan.lessonTitle}

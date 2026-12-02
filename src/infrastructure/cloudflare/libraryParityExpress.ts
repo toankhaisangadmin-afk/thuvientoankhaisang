@@ -151,7 +151,7 @@ export function registerParityLibraryRoutes(params: {
       totalExams: visibleExams.length,
       totalQuestions: visibleQs.length,
       totalLinks: store.links.length,
-      totalBatches: store.batches.length,
+      totalBatches: isAdmin ? store.batches.length : 0,
       byGrade: Array.from(gradeMap.entries())
         .map(([grade, count]) => ({ grade, count }))
         .sort((a, b) => b.grade - a.grade),
@@ -165,10 +165,10 @@ export function registerParityLibraryRoutes(params: {
       byFormat: Array.from(fmtMap.entries()).map(([format, count]) => ({ format, count })),
       byDifficulty: Array.from(diffMap.entries()).map(([difficulty, count]) => ({ difficulty, count })),
       byApprovalStatus: Array.from(statusMap.entries()).map(([status, count]) => ({ status, count })),
-      recentBatches: store.batches.slice(0, 12),
+      recentBatches: isAdmin ? store.batches.slice(0, 12) : [],
     };
 
-    res.json({ ok: true, stats, cached: false });
+    res.json({ ok: true, stats });
   });
 
   app.get("/api/cf/library/exams", async (req, res) => {
@@ -326,6 +326,12 @@ export function registerParityLibraryRoutes(params: {
         (grade === "all" || q.taxonomy.grade === Number.parseInt(grade, 10)),
     );
 
+    const visibleExamIds = new Set(exams.map((e) => e.id));
+    const visibleQuestionIds = new Set(questions.map((q) => q.id));
+    const visibleLinks = store.links.filter(
+      (l) => visibleExamIds.has(l.examId) && visibleQuestionIds.has(l.questionId),
+    );
+
     const pkg: TksLibraryPackageV2 = {
       schemaVersion: TKS_LIBRARY_SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
@@ -333,7 +339,7 @@ export function registerParityLibraryRoutes(params: {
       sourceName: "Toán Khai Sáng Canonical Export",
       exams,
       questions,
-      links: store.links,
+      links: visibleLinks,
     };
 
     res.setHeader("Content-Disposition", 'attachment; filename="toankhaisang-library-v2.json"');
@@ -554,19 +560,33 @@ export function registerParityLibraryRoutes(params: {
     const nextGrade = body.taxonomy?.grade !== undefined ? inferGradeNumber(body.taxonomy.grade, 12) : existing.taxonomy.grade;
     const nextSubject = body.taxonomy?.subjectId ? inferSubjectId(body.taxonomy.subjectId, existing.taxonomy.subjectId) : existing.taxonomy.subjectId;
     const nextFormat = body.format || existing.format;
+    const nextApproval: LibraryApprovalStatus =
+      isAdmin && body.approvalStatus
+        ? body.approvalStatus
+        : body.approvalStatus === "pending_review" || body.approvalStatus === "draft"
+          ? body.approvalStatus
+          : existing.approvalStatus;
 
     store.questions[idx] = {
       ...existing,
-      ...body,
-      id: existing.id,
-      authorUid: existing.authorUid,
-      content: nextContent,
       format: nextFormat,
+      difficulty: body.difficulty ? inferDifficulty(body.difficulty) : existing.difficulty,
+      content: nextContent,
+      options: nextFormat === "true_false" ? existing.options : body.options ?? existing.options,
+      statements: nextFormat === "true_false" ? body.statements ?? existing.statements : existing.statements,
+      correctOptionId: nextFormat === "mcq" ? body.correctOptionId ?? existing.correctOptionId : existing.correctOptionId,
+      shortAnswerValue: nextFormat === "short_answer" ? body.shortAnswerValue ?? existing.shortAnswerValue : existing.shortAnswerValue,
+      essayRubric: nextFormat === "essay" ? body.essayRubric ?? existing.essayRubric : existing.essayRubric,
+      explanation: body.explanation !== undefined ? cleanLegacyMathText(body.explanation) : existing.explanation,
+      visibilityScope: body.visibilityScope || existing.visibilityScope,
       contentHash: computeContentFingerprint(`${nextSubject}::${nextFormat}::${nextContent}`),
-      approvalStatus: isAdmin && body.approvalStatus ? body.approvalStatus : existing.approvalStatus,
+      approvalStatus: nextApproval,
       taxonomy: {
         ...existing.taxonomy,
-        ...(body.taxonomy || {}),
+        chapterTitle: body.taxonomy?.chapterTitle ?? existing.taxonomy.chapterTitle,
+        topicTitle: body.taxonomy?.topicTitle ?? existing.taxonomy.topicTitle,
+        microSkill: body.taxonomy?.microSkill ?? existing.taxonomy.microSkill,
+        tags: Array.isArray(body.taxonomy?.tags) ? body.taxonomy.tags : existing.taxonomy.tags,
         grade: nextGrade,
         stage: gradeToSchoolStage(nextGrade),
         subjectId: nextSubject,
@@ -661,6 +681,74 @@ export function registerParityLibraryRoutes(params: {
     });
     saveStore();
     res.status(201).json({ ok: true, id, contentHash: record.contentHash });
+  });
+
+  app.put("/api/cf/library/exams/:id", async (req, res) => {
+    const user = await verifyUser(req.headers.authorization);
+    const isAdmin = isAdminTokenOrUser(req, user);
+    if (!user && !isAdmin) {
+      res.status(401).json({ error: "Yêu cầu đăng nhập." });
+      return;
+    }
+    const store = ensureBootstrapped();
+    const idx = store.exams.findIndex((e) => e.id === req.params.id && !e.deletedAt);
+    if (idx === -1) {
+      res.status(404).json({ error: "Không tìm thấy đề thi." });
+      return;
+    }
+    const existing = store.exams[idx];
+    if (!isAdmin && existing.authorUid !== user?.uid) {
+      res.status(403).json({ error: "Chỉ tác giả hoặc Quản trị viên mới được chỉnh sửa đề thi này." });
+      return;
+    }
+
+    const body = (req.body || {}) as Partial<CanonicalExamRecord>;
+    const now = new Date().toISOString();
+    const title = body.title !== undefined ? cleanLegacyMathText(body.title) : existing.title;
+    if (!title) {
+      res.status(400).json({ error: "Tiêu đề đề thi không được để trống." });
+      return;
+    }
+    const grade = body.grade !== undefined ? inferGradeNumber(body.grade, 12) : existing.grade;
+    const subjectId = body.subjectId ? inferSubjectId(body.subjectId, existing.subjectId) : existing.subjectId;
+    const nextQuestionIds = Array.isArray(body.questionIds) ? body.questionIds : existing.questionIds;
+    const nextApproval: LibraryApprovalStatus =
+      isAdmin && body.approvalStatus
+        ? body.approvalStatus
+        : body.approvalStatus === "pending_review" || body.approvalStatus === "draft"
+          ? body.approvalStatus
+          : existing.approvalStatus;
+
+    store.exams[idx] = {
+      ...existing,
+      slug: slugifyVietnamese(title) || existing.slug,
+      title,
+      description: body.description !== undefined ? cleanLegacyMathText(body.description) : existing.description,
+      stage: gradeToSchoolStage(grade),
+      grade,
+      subjectId,
+      purposeCode: body.purposeCode || existing.purposeCode,
+      purposeLabel: body.purposeLabel !== undefined ? cleanLegacyMathText(body.purposeLabel) : existing.purposeLabel,
+      durationMinutes: body.durationMinutes !== undefined ? Math.max(5, Math.min(300, Number(body.durationMinutes) || 90)) : existing.durationMinutes,
+      tags: Array.isArray(body.tags) ? body.tags.slice(0, 20) : existing.tags,
+      visibilityScope: body.visibilityScope || existing.visibilityScope,
+      approvalStatus: nextApproval,
+      questionIds: nextQuestionIds,
+      partSummary: { ...existing.partSummary, total: nextQuestionIds.length },
+      contentHash: computeContentFingerprint(`${title}|${grade}|${subjectId}|${nextQuestionIds.length}`),
+      version: (existing.version || 1) + 1,
+      updatedAt: now,
+    };
+
+    if (Array.isArray(body.questionIds)) {
+      store.links = store.links.filter((l) => l.examId !== existing.id);
+      body.questionIds.forEach((qid, qIdx) => {
+        store.links.push({ examId: existing.id, questionId: qid, sortOrder: qIdx + 1, partGroup: 1, points: 0.25 });
+      });
+    }
+
+    saveStore();
+    res.json({ ok: true, id: existing.id, updatedAt: now });
   });
 
   app.delete("/api/cf/library/exams/:id", async (req, res) => {

@@ -33,7 +33,6 @@ import {
   linkNewChildByStudentCode,
   loadVnEduParentLocalDatabase,
   pushDedupedInboxMessage,
-  resetVnEduParentLocalDatabaseToSeed,
   saveVnEduParentLocalDatabase,
   syncParentDataWithAzotaLocalDb,
 } from "./vnedu-parent-engine";
@@ -84,16 +83,16 @@ export const VnEduParentConnectPortal: React.FC<VnEduParentConnectPortalProps> =
   );
   const [activeTab, setActiveTab] = useState<VnEduScreenTab>("home_dashboard");
   const [selectedChildId, setSelectedChildId] = useState<string>(
-    () => db.children[0]?.id || "stu-12a-01",
+    () => db.children[0]?.id || "",
   );
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Zero-OTP Child Linking (Student Code + QR Invite Token)
   const [linkMode, setLinkMode] = useState<"qr_token" | "manual_code">("qr_token");
   const [qrInviteInput, setQrInviteInput] = useState<string>("");
-  const [linkStudentCode, setLinkStudentCode] = useState<string>("HS12A02");
-  const [linkClassCode, setLinkClassCode] = useState<string>("ryo9xp");
-  const [linkStudentName, setLinkStudentName] = useState<string>("Trần Ngọc Bảo Trâm");
+  const [linkStudentCode, setLinkStudentCode] = useState<string>("");
+  const [linkClassCode, setLinkClassCode] = useState<string>("");
+  const [linkStudentName, setLinkStudentName] = useState<string>("");
   const [linkingBusy, setLinkingBusy] = useState(false);
 
   // Gradebook filters
@@ -108,8 +107,8 @@ export const VnEduParentConnectPortal: React.FC<VnEduParentConnectPortalProps> =
   const [chatMessageInput, setChatMessageInput] = useState<string>("");
 
   // Leave request form
-  const [leaveFromDate, setLeaveFromDate] = useState<string>("2026-11-26");
-  const [leaveToDate, setLeaveToDate] = useState<string>("2026-11-26");
+  const [leaveFromDate, setLeaveFromDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [leaveToDate, setLeaveToDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [leaveSession, setLeaveSession] = useState<"CA_NGAY" | "BUOI_SANG" | "BUOI_CHIEU">(
     "CA_NGAY",
   );
@@ -127,9 +126,9 @@ export const VnEduParentConnectPortal: React.FC<VnEduParentConnectPortalProps> =
   const [preschoolSubTab, setPreschoolSubTab] = useState<
     "good_child" | "nutrition_menu" | "physical_growth" | "medicine_pickup"
   >("good_child");
-  const [newWeightKg, setNewWeightKg] = useState<number>(19.6);
-  const [newHeightCm, setNewHeightCm] = useState<number>(110.5);
-  const [newMeasureMonth, setNewMeasureMonth] = useState<string>("12/2026");
+  const [newWeightKg, setNewWeightKg] = useState<number>(0);
+  const [newHeightCm, setNewHeightCm] = useState<number>(0);
+  const [newMeasureMonth, setNewMeasureMonth] = useState<string>("");
 
   // Medicine & Pickup
   const [medSymptoms, setMedSymptoms] = useState<string>("");
@@ -224,7 +223,7 @@ export const VnEduParentConnectPortal: React.FC<VnEduParentConnectPortalProps> =
   const handleManualSyncWithAzota = () => {
     const synced = syncParentDataWithAzotaLocalDb(db);
     setDb(synced);
-    showToast("Đã đồng bộ tức thời bảng điểm & bài nộp mới nhất từ Azota LMS!");
+    showToast("Đã đồng bộ tức thời bảng điểm & bài nộp mới nhất từ Eureka LMS!");
   };
 
   const handleLinkChildByCode = () => {
@@ -611,7 +610,7 @@ export const VnEduParentConnectPortal: React.FC<VnEduParentConnectPortalProps> =
                   }`}
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Đồng bộ Azota LMS</span>
+                  <span>Đồng bộ Eureka LMS</span>
                 </button>
 
                 <button
@@ -869,6 +868,7 @@ export const VnEduParentConnectPortal: React.FC<VnEduParentConnectPortalProps> =
                         type="text"
                         value={linkStudentName}
                         onChange={(e) => setLinkStudentName(e.target.value)}
+                        placeholder="Nhập họ và tên học sinh..."
                         className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-600"
                       />
                     </div>
@@ -883,7 +883,7 @@ export const VnEduParentConnectPortal: React.FC<VnEduParentConnectPortalProps> =
                 )}
 
                 <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs space-y-2">
-                  <div className="font-bold">Quản lý dữ liệu ngoại tuyến</div>
+                  <div className="font-bold">Sao lưu dữ liệu Sổ liên lạc</div>
                   <div className="flex gap-2">
                     <button
                       type="button"
@@ -891,22 +891,34 @@ export const VnEduParentConnectPortal: React.FC<VnEduParentConnectPortalProps> =
                       className="flex-1 min-h-[38px] py-1.5 px-3 rounded-lg bg-slate-900 dark:bg-blue-700 text-white font-bold cursor-pointer inline-flex items-center justify-center gap-1.5"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      <span>Tải JSON Local</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const reset = resetVnEduParentLocalDatabaseToSeed(tenantId);
-                        setDb(reset);
-                        showToast("Đã khôi phục dữ liệu mẫu 4 cấp học chuẩn!");
-                      }}
-                      className="min-h-[38px] py-1.5 px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 font-bold cursor-pointer"
-                    >
-                      Khôi phục Seed
+                      <span>Tải bản sao JSON</span>
                     </button>
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* EMPTY STATE WHEN NO CHILD IS LINKED */}
+          {!activeChild && activeTab !== "multi_child_switcher" && (
+            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center space-y-3">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400">
+                <Users className="h-6 w-6" />
+              </div>
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
+                Chưa có hồ sơ học sinh nào được liên kết
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+                Phụ huynh vui lòng dán mã mời QR từ giáo viên chủ nhiệm hoặc nhập Mã học sinh để bắt đầu theo dõi bảng điểm, chuyên cần và học phí thực tế.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab("multi_child_switcher")}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 px-4 py-2 text-xs font-extrabold text-white cursor-pointer"
+              >
+                <QrCode className="h-4 w-4" />
+                <span>Liên kết hồ sơ con ngay</span>
+              </button>
             </div>
           )}
 

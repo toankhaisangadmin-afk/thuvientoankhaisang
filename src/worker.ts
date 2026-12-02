@@ -772,7 +772,7 @@ async function callGeminiStreamResponse(params: {
               if (delta) {
                 fullText += delta;
                 controller.enqueue(
-                  encoder.encode(`data: ${JSON.stringify({ delta, model: params.model })}\n\n`),
+                  encoder.encode(`data: ${JSON.stringify({ delta })}\n\n`),
                 );
               }
             } catch {
@@ -1341,7 +1341,7 @@ export default {
 
     if (request.method === "POST" && pathname === "/api/cf/admin/seed-d1") {
       if (!(await isAdminAuthorized(env, authCtx))) {
-        return jsonResponse({ error: "Chỉ Quản trị viên mới có quyền nạp D1 Seed." }, 403, cors);
+        return jsonResponse({ error: "Chỉ Quản trị viên mới có quyền đồng bộ dữ liệu." }, 403, cors);
       }
       await ensureCanonicalLibrarySchema(env.DB as unknown as LibraryWorkerBindings["DB"]);
       await env.DB.prepare(
@@ -1349,20 +1349,86 @@ export default {
          VALUES ('tks-national', 'toankhaisang-hub', 'Hệ sinh thái Toán Khai Sáng Toàn quốc', 'national_hub', '["preschool","primary","middle","high"]')`,
       ).run();
 
+      const body = await request.json().catch(() => ({})) as { mediaUrls?: string[] };
+      const discoveredUrls = new Set<string>();
+      if (Array.isArray(body.mediaUrls)) {
+        for (const u of body.mediaUrls) {
+          if (typeof u === "string" && isSafeHttpsExternalUrl(u.trim())) {
+            discoveredUrls.add(u.trim());
+          }
+        }
+      }
+
+      const qMediaRows = await env.DB.prepare(
+        "SELECT media_urls_json, content FROM questions WHERE deleted_at IS NULL AND (media_urls_json LIKE '%https://%' OR content LIKE '%https://%') LIMIT 300",
+      ).all<{ media_urls_json: string | null; content: string | null }>();
+
+      const httpsUrlPattern = /https:\/\/[^\s"'<>)\]]+/gi;
+      for (const row of qMediaRows.results || []) {
+        const mediaArr = safeJsonParse<string[]>(row.media_urls_json, []);
+        for (const u of mediaArr) {
+          if (typeof u === "string" && isSafeHttpsExternalUrl(u)) {
+            discoveredUrls.add(u);
+          }
+        }
+        const contentMatches = (row.content || "").match(httpsUrlPattern) || [];
+        for (const m of contentMatches) {
+          if (/\.(png|jpg|jpeg|webp|gif|mp3|wav)(\?|$)/i.test(m) && isSafeHttpsExternalUrl(m)) {
+            discoveredUrls.add(m);
+          }
+        }
+      }
+
+      let mediaRegistered = 0;
+      const mediaStmts: D1PreparedStatement[] = [];
+      for (const sourceUrl of Array.from(discoveredUrls).slice(0, 150)) {
+        const existingMedia = await env.DB.prepare(
+          "SELECT id FROM media_assets WHERE source_url = ? LIMIT 1",
+        )
+          .bind(sourceUrl)
+          .first<{ id: string }>();
+        if (existingMedia) continue;
+        const cleanUrl = sourceUrl.split("?")[0] || "";
+        const extMatch = cleanUrl.match(/\.([a-zA-Z0-9]{2,5})$/);
+        const ext = extMatch ? extMatch[1].toLowerCase() : "png";
+        const safeExt = ["png", "jpg", "jpeg", "webp", "gif", "mp3", "wav"].includes(ext) ? ext : "png";
+        const contentType =
+          safeExt === "mp3"
+            ? "audio/mpeg"
+            : safeExt === "wav"
+              ? "audio/wav"
+              : safeExt === "jpg" || safeExt === "jpeg"
+                ? "image/jpeg"
+                : `image/${safeExt}`;
+        const assetId = `media-${crypto.randomUUID().slice(0, 12)}`;
+        const objectKey = `mirror/${assetId}.${safeExt}`;
+        mediaStmts.push(
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO media_assets (id, tenant_id, object_key, source_url, content_type, size_bytes)
+             VALUES (?, 'tks-national', ?, ?, ?, 0)`,
+          ).bind(assetId, objectKey, sourceUrl, contentType),
+        );
+        mediaRegistered++;
+      }
+      for (let i = 0; i < mediaStmts.length; i += 30) {
+        await env.DB.batch(mediaStmts.slice(i, i + 30));
+      }
+
       const [exams, questions, learners] = await Promise.all([
-        env.DB.prepare("SELECT COUNT(*) AS cnt FROM exams").first<{ cnt: number }>(),
-        env.DB.prepare("SELECT COUNT(*) AS cnt FROM questions").first<{ cnt: number }>(),
+        env.DB.prepare("SELECT COUNT(*) AS cnt FROM exams WHERE deleted_at IS NULL").first<{ cnt: number }>(),
+        env.DB.prepare("SELECT COUNT(*) AS cnt FROM questions WHERE deleted_at IS NULL").first<{ cnt: number }>(),
         env.DB.prepare("SELECT COUNT(*) AS cnt FROM learners").first<{ cnt: number }>(),
       ]);
 
-      invalidateKvKeys(ctx, env.KV, ["cache:snapshot"]);
+      invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:library:stats:v2"]);
       return jsonResponse(
         {
           ok: true,
           examsSeeded: exams?.cnt || 0,
           questionsSeeded: questions?.cnt || 0,
           learnersSeeded: learners?.cnt || 0,
-          message: "Đã đồng bộ trạng thái D1 tenant và làm mới cache KV.",
+          mediaRegistered,
+          message: `Đã đồng bộ cơ sở dữ liệu (${exams?.cnt || 0} đề, ${questions?.cnt || 0} câu hỏi, ${mediaRegistered} tệp media mới).`,
         },
         200,
         cors,
@@ -1371,10 +1437,10 @@ export default {
 
     if (request.method === "POST" && pathname === "/api/cf/admin/mirror-media") {
       if (!(await isAdminAuthorized(env, authCtx))) {
-        return jsonResponse({ error: "Chỉ Quản trị viên mới có quyền đồng bộ media lên R2." }, 403, cors);
+        return jsonResponse({ error: "Chỉ Quản trị viên mới có quyền đồng bộ media." }, 403, cors);
       }
       const pending = await env.DB.prepare(
-        "SELECT id, object_key, source_url, content_type FROM media_assets WHERE source_url IS NOT NULL LIMIT 30",
+        "SELECT id, object_key, source_url, content_type FROM media_assets WHERE source_url IS NOT NULL AND (size_bytes IS NULL OR size_bytes = 0) LIMIT 30",
       ).all<{ id: string; object_key: string; source_url: string; content_type: string }>();
 
       let mirroredCount = 0;
@@ -1382,13 +1448,40 @@ export default {
       let failedCount = 0;
       const sampleAssets: Array<{ sourceUrl: string; r2Url: string; objectKey: string }> = [];
 
+      const rewriteQuestionUrls = async (sourceUrl: string, localUrl: string) => {
+        await env.DB.prepare(
+          `UPDATE questions
+           SET media_urls_json = REPLACE(media_urls_json, ?, ?),
+               content = REPLACE(content, ?, ?),
+               updated_at = ?
+           WHERE deleted_at IS NULL AND (media_urls_json LIKE ? OR content LIKE ?)`,
+        )
+          .bind(
+            sourceUrl,
+            localUrl,
+            sourceUrl,
+            localUrl,
+            new Date().toISOString(),
+            `%${sourceUrl}%`,
+            `%${sourceUrl}%`,
+          )
+          .run()
+          .catch(() => undefined);
+      };
+
       for (const item of pending.results || []) {
         if (!isSafeHttpsExternalUrl(item.source_url)) {
           failedCount++;
           continue;
         }
+        const localUrl = `/api/files/${item.object_key}`;
         const existing = await env.R2.head(item.object_key);
         if (existing) {
+          await env.DB.prepare("UPDATE media_assets SET size_bytes = ? WHERE id = ?")
+            .bind(existing.size || 1, item.id)
+            .run()
+            .catch(() => undefined);
+          await rewriteQuestionUrls(item.source_url, localUrl);
           skippedCount++;
           continue;
         }
@@ -1414,9 +1507,10 @@ export default {
           await env.DB.prepare("UPDATE media_assets SET size_bytes = ? WHERE id = ?")
             .bind(buf.byteLength, item.id)
             .run();
+          await rewriteQuestionUrls(item.source_url, localUrl);
           sampleAssets.push({
             sourceUrl: item.source_url,
-            r2Url: `/api/files/${item.object_key}`,
+            r2Url: localUrl,
             objectKey: item.object_key,
           });
           mirroredCount++;
@@ -1424,7 +1518,7 @@ export default {
           failedCount++;
         }
       }
-      invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:files_list"]);
+      invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:files_list", "cache:library:stats:v2"]);
       return jsonResponse(
         {
           ok: true,
@@ -1433,7 +1527,7 @@ export default {
           skippedCount,
           failedCount,
           sampleAssets,
-          message: `Đã mirror ${mirroredCount} tệp lên R2 (bỏ qua ${skippedCount}, lỗi ${failedCount}).`,
+          message: `Đã lưu ${mirroredCount} tệp media về kho lưu trữ nội bộ (bỏ qua ${skippedCount}, lỗi ${failedCount}).`,
         },
         200,
         cors,
@@ -1691,7 +1785,9 @@ export default {
       };
       const safeTenant = sanitizePromptText(body.tenantId || "tks-national", 64).replace(/\|/g, "") || "tks-national";
       const safeModule =
-        body.module === "azota_exam" || body.module === "live_classroom"
+        body.module === "eureka_exam" ||
+        body.module === "azota_exam" ||
+        body.module === "live_classroom"
           ? body.module
           : "vnedu_parent";
       const safeOrigin = sanitizePromptText(body.targetOrigin || "", 200).replace(/\|/g, "");

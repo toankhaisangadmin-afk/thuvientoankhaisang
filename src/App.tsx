@@ -118,9 +118,9 @@ const LiveWorkspaceClassroomHub = lazy(() =>
   })),
 );
 const VinaTestArenaModule = lazy(() => import("./modules/vinatest/VinaTestArenaModule"));
-const AzotaTeacherClassroomLMS = lazy(() =>
-  import("./modules/azota-lms/AzotaTeacherClassroomLMS").then((m) => ({
-    default: m.AzotaTeacherClassroomLMS,
+const EurekaTeacherClassroomLMS = lazy(() =>
+  import("./modules/eureka-lms/EurekaTeacherClassroomLMS").then((m) => ({
+    default: m.EurekaTeacherClassroomLMS,
   })),
 );
 
@@ -133,7 +133,7 @@ type MainTab =
   | "classrooms"
   | "vault_help"
   | "admin"
-  | "azota_lms"
+  | "eureka_lms"
   | "vnedu_parent";
 
 const STORAGE_KEY_PREFIX = "toankhaisang_db_v6_";
@@ -778,10 +778,10 @@ export default function App() {
       shortLabel: "Quản trị",
       icon: ShieldCheck,
     };
-    const azotaItem = {
-      id: "azota_lms" as MainTab,
-      label: "Azota LMS",
-      shortLabel: "Azota LMS",
+    const eurekaItem = {
+      id: "eureka_lms" as MainTab,
+      label: "Eureka LMS",
+      shortLabel: "Eureka LMS",
       icon: GraduationCap,
     };
     const vnEduItem = {
@@ -793,7 +793,7 @@ export default function App() {
     if (activePersona === "teacher") {
       const items = [
         { id: "overview" as MainTab, label: "Bảng điều khiển", shortLabel: "Trang chủ", icon: Compass },
-        azotaItem,
+        eurekaItem,
         vnEduItem,
         { id: "studio" as MainTab, label: "Xưởng Đề", shortLabel: "Xưởng Đề", icon: Wand2 },
         { id: "classrooms" as MainTab, label: "Lớp & Chấm bài", shortLabel: "Lớp học", icon: Users },
@@ -805,7 +805,7 @@ export default function App() {
     if (activePersona === "volunteer") {
       const items = [
         { id: "overview" as MainTab, label: "Trực chiến", shortLabel: "Trang chủ", icon: Compass },
-        azotaItem,
+        eurekaItem,
         vnEduItem,
         { id: "vault_help" as MainTab, label: "Hàng đợi Trợ giúp", shortLabel: "Trợ giúp", icon: HeartHandshake },
         { id: "arena" as MainTab, label: "Kho Đề 2.067", shortLabel: "Kho Đề", icon: Trophy },
@@ -815,7 +815,7 @@ export default function App() {
     }
     return [
       { id: "overview" as MainTab, label: "Trang chủ", shortLabel: "Trang chủ", icon: Compass },
-      azotaItem,
+      eurekaItem,
       vnEduItem,
       { id: "arena" as MainTab, label: "Phòng thi & Kho Đề", shortLabel: "Phòng thi", icon: Trophy },
       { id: "classrooms" as MainTab, label: "Lớp học", shortLabel: "Lớp học", icon: Users },
@@ -844,6 +844,7 @@ export default function App() {
   // If URL has ?embed=<module>&tenant=<tenantId>, render clean 3rd-party embed widget
   if (
     embedParams.module === "vnedu_parent" ||
+    embedParams.module === "eureka_exam" ||
     embedParams.module === "azota_exam" ||
     embedParams.module === "live_classroom"
   ) {
@@ -871,14 +872,15 @@ export default function App() {
               }
             />
           )}
-          {embedParams.module === "azota_exam" && (
-            <AzotaTeacherClassroomLMS
+          {(embedParams.module === "eureka_exam" || embedParams.module === "azota_exam") && (
+            <EurekaTeacherClassroomLMS
               currentUser={{
                 uid: activeUid,
                 displayName,
                 email: firebaseUser?.email,
                 role: activePersona === "teacher" ? "teacher" : "student",
               }}
+              onOpenStandardLibrary={() => setActiveTab("studio")}
             />
           )}
           {embedParams.module === "live_classroom" && (
@@ -900,13 +902,13 @@ export default function App() {
     );
   }
 
-  const summaryStars = userDb?.stars ?? userProfile?.stars ?? 20;
-  const summaryXp = userDb?.xp ?? userProfile?.xp ?? 240;
+  const summaryStars = userDb?.stars ?? userProfile?.stars ?? 0;
+  const summaryXp = userDb?.xp ?? userProfile?.xp ?? 0;
   const summaryStreak =
     userDb?.streak?.currentStreakDays ??
     userProfile?.streakDays ??
     userDb?.studyGoal?.currentStreakDays ??
-    3;
+    0;
   const summaryStreakStatus =
     userDb?.streak?.todayStatus ?? userProfile?.todayStreakStatus ?? "NOT_STREAK";
   const summaryGoalScore = userDb?.studyGoal?.targetScore ?? 9.0;
@@ -991,15 +993,17 @@ export default function App() {
               <BookOpen className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
               <span className="hidden lg:inline">Cẩm nang</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setShowEdgeAdminModal(true)}
-              title="Quản trị (Admin) — Đăng nhập ADMIN_TOKEN mở khóa Kho D1 & R2"
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-emerald-500 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span className="hidden lg:inline">Quản trị</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowEdgeAdminModal(true)}
+                title="Quản trị Kho học liệu & Tài nguyên đa phương tiện"
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-emerald-500 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span className="hidden lg:inline">Quản trị Kho</span>
+              </button>
+            )}
             <ThemeSwitcher theme={theme} onChange={handleThemeChange} />
             <PWAInstallButton />
 
@@ -1762,9 +1766,9 @@ export default function App() {
             </div>
           }
         >
-          {activeTab === "azota_lms" && (
+          {activeTab === "eureka_lms" && (
             <div className="pt-3">
-              <AzotaTeacherClassroomLMS
+              <EurekaTeacherClassroomLMS
                 currentUser={{
                   uid: activeUid,
                   displayName,
@@ -1774,6 +1778,7 @@ export default function App() {
                 onSyncExamToGlobalArena={(exam) => {
                   showToast(`Đã đồng bộ đề "${exam.title}" sang Thư Viện Toán Khai Sáng!`);
                 }}
+                onOpenStandardLibrary={() => setActiveTab("studio")}
               />
             </div>
           )}

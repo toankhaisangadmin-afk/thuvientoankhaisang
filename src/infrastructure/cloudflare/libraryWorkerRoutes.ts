@@ -285,8 +285,8 @@ export async function handleWorkerLibraryRoutes(params: {
   if (request.method === "GET" && pathname === "/api/cf/library/stats") {
     const cacheKey = "cache:library:stats:v2";
     const cached = await env.KV.get<LibraryStatsSummary>(cacheKey, "json");
-    if (cached && !isAdmin) {
-      return jsonResponse({ ok: true, stats: cached, cached: true }, 200, cors);
+    if (cached && !isAdmin && !user) {
+      return jsonResponse({ ok: true, stats: cached }, 200, cors);
     }
 
     const visFilter = isAdmin
@@ -299,13 +299,17 @@ export async function handleWorkerLibraryRoutes(params: {
         env.DB.prepare(`SELECT COUNT(*) AS cnt FROM exams WHERE ${visFilter}`).bind(...bindArgs).first<{ cnt: number }>(),
         env.DB.prepare(`SELECT COUNT(*) AS cnt FROM questions WHERE ${visFilter}`).bind(...bindArgs).first<{ cnt: number }>(),
         env.DB.prepare("SELECT COUNT(*) AS cnt FROM exam_question_links").first<{ cnt: number }>(),
-        env.DB.prepare("SELECT COUNT(*) AS cnt FROM library_import_batches").first<{ cnt: number }>(),
+        isAdmin
+          ? env.DB.prepare("SELECT COUNT(*) AS cnt FROM library_import_batches").first<{ cnt: number }>()
+          : Promise.resolve({ cnt: 0 }),
         env.DB.prepare(`SELECT grade, COUNT(*) AS cnt FROM questions WHERE ${visFilter} GROUP BY grade ORDER BY grade DESC`).bind(...bindArgs).all<{ grade: number; cnt: number }>(),
         env.DB.prepare(`SELECT subject_id, COUNT(*) AS cnt FROM questions WHERE ${visFilter} GROUP BY subject_id ORDER BY cnt DESC`).bind(...bindArgs).all<{ subject_id: string; cnt: number }>(),
         env.DB.prepare(`SELECT format, COUNT(*) AS cnt FROM questions WHERE ${visFilter} GROUP BY format`).bind(...bindArgs).all<{ format: string; cnt: number }>(),
         env.DB.prepare(`SELECT difficulty, COUNT(*) AS cnt FROM questions WHERE ${visFilter} GROUP BY difficulty`).bind(...bindArgs).all<{ difficulty: string; cnt: number }>(),
         env.DB.prepare(`SELECT approval_status AS status, COUNT(*) AS cnt FROM questions WHERE ${visFilter} GROUP BY approval_status`).bind(...bindArgs).all<{ status: string; cnt: number }>(),
-        env.DB.prepare("SELECT * FROM library_import_batches ORDER BY created_at DESC LIMIT 12").all<Record<string, unknown>>(),
+        isAdmin
+          ? env.DB.prepare("SELECT * FROM library_import_batches ORDER BY created_at DESC LIMIT 12").all<Record<string, unknown>>()
+          : Promise.resolve({ results: [] as Record<string, unknown>[] }),
       ]);
 
     const subjectLabelMap = new Map(CANONICAL_SUBJECTS.map((s) => [s.id, s.label]));
@@ -313,7 +317,7 @@ export async function handleWorkerLibraryRoutes(params: {
       totalExams: examsTot?.cnt || 0,
       totalQuestions: qTot?.cnt || 0,
       totalLinks: linkTot?.cnt || 0,
-      totalBatches: batchTot?.cnt || 0,
+      totalBatches: isAdmin ? batchTot?.cnt || 0 : 0,
       byGrade: (byGrade.results || []).map((r) => ({ grade: Number(r.grade || 12), count: Number(r.cnt || 0) })),
       bySubject: (bySub.results || []).map((r) => ({
         subjectId: r.subject_id,
@@ -332,25 +336,27 @@ export async function handleWorkerLibraryRoutes(params: {
         status: (r.status || "approved") as LibraryApprovalStatus,
         count: Number(r.cnt || 0),
       })),
-      recentBatches: (batches.results || []).map((b) => ({
-        id: String(b.id),
-        sourceFormat: String(b.source_format) as LegacyImportFormat,
-        sourceName: String(b.source_name),
-        importedByUid: String(b.imported_by_uid),
-        importedByName: String(b.imported_by_name),
-        tenantId: String(b.tenant_id || "tks-national"),
-        examsAdded: Number(b.exams_added || 0),
-        questionsAdded: Number(b.questions_added || 0),
-        questionsSkipped: Number(b.questions_skipped || 0),
-        r2ArchiveKey: b.r2_archive_key ? String(b.r2_archive_key) : undefined,
-        createdAt: String(b.created_at),
-      })),
+      recentBatches: isAdmin
+        ? (batches.results || []).map((b) => ({
+            id: String(b.id),
+            sourceFormat: String(b.source_format) as LegacyImportFormat,
+            sourceName: String(b.source_name),
+            importedByUid: String(b.imported_by_uid),
+            importedByName: String(b.imported_by_name),
+            tenantId: String(b.tenant_id || "tks-national"),
+            examsAdded: Number(b.exams_added || 0),
+            questionsAdded: Number(b.questions_added || 0),
+            questionsSkipped: Number(b.questions_skipped || 0),
+            r2ArchiveKey: b.r2_archive_key ? String(b.r2_archive_key) : undefined,
+            createdAt: String(b.created_at),
+          }))
+        : [],
     };
 
-    if (!isAdmin) {
+    if (!isAdmin && !user) {
       ctx.waitUntil(env.KV.put(cacheKey, JSON.stringify(stats), { expirationTtl: 60 }).catch(() => undefined));
     }
-    return jsonResponse({ ok: true, stats, cached: false }, 200, cors);
+    return jsonResponse({ ok: true, stats }, 200, cors);
   }
 
   // 2. GET /api/cf/library/exams
@@ -566,11 +572,14 @@ export async function handleWorkerLibraryRoutes(params: {
       env.DB.prepare("SELECT * FROM exam_question_links LIMIT 2000").all<Record<string, unknown>>(),
     ]);
 
+    const visibleExamIds = new Set((examRows.results || []).map((r) => String(r.id)));
+    const visibleQuestionIds = new Set((qRows.results || []).map((r) => String(r.id)));
     const linksByExam = new Map<string, string[]>();
     const links: ExamQuestionLinkRecord[] = [];
     for (const l of linkRows.results || []) {
       const exId = String(l.exam_id);
       const qId = String(l.question_id);
+      if (!visibleExamIds.has(exId) || !visibleQuestionIds.has(qId)) continue;
       if (!linksByExam.has(exId)) linksByExam.set(exId, []);
       linksByExam.get(exId)!.push(qId);
       links.push({
@@ -1081,6 +1090,88 @@ export async function handleWorkerLibraryRoutes(params: {
 
     invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:library:stats:v2"]);
     return jsonResponse({ ok: true, id, contentHash }, 201, cors);
+  }
+
+  // 10b. PUT /api/cf/library/exams/:id (Update Exam Metadata & Optional Question Links)
+  if (request.method === "PUT" && /^\/api\/cf\/library\/exams\/[^/]+$/.test(pathname)) {
+    if (!user && !isAdmin) return jsonResponse({ error: "Yêu cầu đăng nhập." }, 401, cors);
+    const id = decodeURIComponent(pathname.slice("/api/cf/library/exams/".length));
+    const existing = await env.DB.prepare("SELECT * FROM exams WHERE id = ? AND deleted_at IS NULL")
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (!existing) return jsonResponse({ error: "Không tìm thấy đề thi." }, 404, cors);
+    if (!isAdmin && existing.author_uid !== user?.uid) {
+      return jsonResponse({ error: "Chỉ tác giả hoặc Quản trị viên mới được chỉnh sửa đề thi này." }, 403, cors);
+    }
+
+    const body = (await request.json()) as Partial<CanonicalExamRecord>;
+    const now = new Date().toISOString();
+    const title = body.title !== undefined ? cleanLegacyMathText(body.title) : String(existing.title || "");
+    if (!title) return jsonResponse({ error: "Tiêu đề đề thi không được để trống." }, 400, cors);
+
+    const grade = body.grade !== undefined ? inferGradeNumber(body.grade, 12) : Number(existing.grade || 12);
+    const subjectId = body.subjectId ? inferSubjectId(body.subjectId, "math") : String(existing.subject_id || "math");
+    const description = body.description !== undefined ? cleanLegacyMathText(body.description) : String(existing.description || "");
+    const durationMinutes = body.durationMinutes !== undefined ? Math.max(5, Math.min(300, Number(body.durationMinutes) || 90)) : Number(existing.duration_minutes || 90);
+    const purposeCode = body.purposeCode || String(existing.purpose_code || inferPurposeCode(title));
+    const purposeLabel = body.purposeLabel !== undefined ? cleanLegacyMathText(body.purposeLabel) : String(existing.purpose_label || "Đề thi chuẩn hóa");
+    const visibilityScope = body.visibilityScope || String(existing.visibility_scope || "federated_global");
+    const nextApproval =
+      isAdmin && body.approvalStatus
+        ? body.approvalStatus
+        : body.approvalStatus === "pending_review" || body.approvalStatus === "draft"
+          ? body.approvalStatus
+          : String(existing.approval_status || "draft");
+    const tags = Array.isArray(body.tags) ? body.tags.slice(0, 20) : safeParse<string[]>(existing.tags_json, [subjectId, `lop-${grade}`]);
+    const hasQuestionIds = Array.isArray(body.questionIds);
+    const nextQuestionCount = hasQuestionIds ? body.questionIds!.length : Number(existing.question_count || 0);
+    const nextPartSummary = safeParse(existing.part_counts_json, computeExamPartSummary([]));
+    nextPartSummary.total = nextQuestionCount;
+    const contentHash = computeContentFingerprint(`${title}|${grade}|${subjectId}|${nextQuestionCount}`);
+
+    await env.DB.prepare(
+      `UPDATE exams SET
+        slug = ?, title = ?, description = ?, stage = ?, grade = ?, subject_id = ?,
+        purpose_code = ?, purpose_label = ?, duration_minutes = ?, question_count = ?,
+        part_counts_json = ?, tags_json = ?, visibility_scope = ?, approval_status = ?,
+        content_hash = ?, version = COALESCE(version, 1) + 1, updated_at = ?
+       WHERE id = ?`,
+    )
+      .bind(
+        slugifyVietnamese(title) || String(existing.slug || id),
+        title,
+        description,
+        gradeToSchoolStage(grade),
+        grade,
+        subjectId,
+        purposeCode,
+        purposeLabel,
+        durationMinutes,
+        nextQuestionCount,
+        JSON.stringify(nextPartSummary),
+        JSON.stringify(tags),
+        visibilityScope,
+        nextApproval,
+        contentHash,
+        now,
+        id,
+      )
+      .run();
+
+    if (hasQuestionIds) {
+      await env.DB.prepare("DELETE FROM exam_question_links WHERE exam_id = ?").bind(id).run();
+      const linkStmts = body.questionIds!.map((qid, idx) =>
+        env.DB.prepare(
+          "INSERT OR IGNORE INTO exam_question_links (exam_id, question_id, sort_order, part_group, points) VALUES (?, ?, ?, 1, 0.25)",
+        ).bind(id, qid, idx + 1),
+      );
+      for (let i = 0; i < linkStmts.length; i += 40) {
+        await env.DB.batch(linkStmts.slice(i, i + 40));
+      }
+    }
+
+    invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:library:stats:v2"]);
+    return jsonResponse({ ok: true, id, updatedAt: now }, 200, cors);
   }
 
   // 11. DELETE /api/cf/library/exams/:id

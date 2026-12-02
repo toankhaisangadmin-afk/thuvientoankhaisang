@@ -1174,7 +1174,7 @@ export const LiveWorkspaceClassroomHub: React.FC<LiveWorkspaceClassroomHubProps>
                       {
                         heading: "Bài tập vận dụng & Dặn dò",
                         bullets: [
-                          "Hoàn thành bộ đề luyện trên Toán Khai Sáng / Azota LMS",
+                          "Hoàn thành bộ đề luyện trên Toán Khai Sáng / Eureka LMS",
                           "Ghi chú câu sai vào Thư viện Ôn tập giãn cách",
                         ],
                       },

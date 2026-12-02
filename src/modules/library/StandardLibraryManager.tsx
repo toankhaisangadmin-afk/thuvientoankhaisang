@@ -47,6 +47,7 @@ import {
   queryLibraryExamsEdge,
   queryLibraryQuestionsEdge,
   saveCanonicalQuestionEdge,
+  updateCanonicalExamEdge,
 } from "../../adapters/cloudflareEdgeClient";
 import { MathRenderer } from "../vinatest/MathRenderer";
 import { downloadExamAsWordFile } from "../vinatest/vinatest-importer";
@@ -114,6 +115,7 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
   // Inline editing & delete confirmation
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editingQuestion, setEditingQuestion] = useState<CanonicalQuestionRecord | null>(null);
+  const [editingExam, setEditingExam] = useState<CanonicalExamRecord | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
 
   // Legacy importer state
@@ -290,6 +292,31 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
     }
   };
 
+  const handleSaveEditedExam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingExam) return;
+    setSavingEdit(true);
+    try {
+      await updateCanonicalExamEdge(editingExam.id, {
+        title: editingExam.title,
+        description: editingExam.description,
+        grade: editingExam.grade,
+        subjectId: editingExam.subjectId,
+        purposeCode: editingExam.purposeCode,
+        durationMinutes: editingExam.durationMinutes,
+        visibilityScope: editingExam.visibilityScope,
+      });
+      setNotice({ type: "ok", text: `Đã cập nhật thông tin đề thi "${editingExam.title}".` });
+      setEditingExam(null);
+      void loadExams();
+      void loadStats();
+    } catch (err) {
+      setNotice({ type: "err", text: err instanceof Error ? err.message : "Không thể cập nhật đề thi." });
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   const handleReadFileUpload = async (file: File) => {
     const text = await file.text();
     setRawInputText(text);
@@ -379,7 +406,7 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
       void loadStats();
       void loadExams();
     } catch (err) {
-      setNotice({ type: "err", text: err instanceof Error ? err.message : "Lỗi ghi dữ liệu vào kho D1." });
+      setNotice({ type: "err", text: err instanceof Error ? err.message : "Lỗi ghi dữ liệu vào thư viện." });
     } finally {
       setImportBusy(null);
     }
@@ -396,13 +423,13 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="text-xs font-semibold text-blue-700 dark:text-blue-400">
-              Chuẩn dữ liệu {TKS_LIBRARY_SCHEMA_VERSION} · D1 + KV + R2
+              Chuẩn dữ liệu học liệu {TKS_LIBRARY_SCHEMA_VERSION}
             </div>
             <h2 className="text-xl font-extrabold text-slate-900 dark:text-slate-100 text-balance">
               Kho Thư Viện Chuẩn Hóa &amp; Trình Nạp Đề Cũ Đa Định Dạng
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-              Thống nhất phân loại Khối · Môn · Chương · Dạng toán, chống trùng lặp theo mã băm nội dung, hỗ trợ nhiều giáo viên cùng soạn/nhân bản và nạp nhanh đề Word, CSV, Azota, VinaTest cũ.
+              Thống nhất phân loại Khối · Môn · Chương · Dạng toán, tự động chống trùng lặp nội dung, hỗ trợ nhiều giáo viên cùng soạn/nhân bản và nạp nhanh đề Word, CSV, Azota, VinaTest cũ.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -446,7 +473,7 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
               {(stats?.totalQuestions ?? questionsTotal).toLocaleString("vi-VN")}
             </div>
             <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-              Khử trùng lặp theo contentHash
+              Tự động khử trùng lặp nội dung
             </div>
           </div>
           <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-3.5">
@@ -691,6 +718,20 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
                           <FileText className="h-3.5 w-3.5" />
                           <span>Xuất Word</span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!uid) {
+                              onRequireSignIn?.();
+                              return;
+                            }
+                            setEditingExam(ex);
+                          }}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-blue-400 cursor-pointer"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          <span>Sửa đề</span>
+                        </button>
                       </div>
 
                       {confirmDeleteId === ex.id ? (
@@ -742,7 +783,7 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
                       {CANONICAL_FORMAT_LABELS[q.format]} · {CANONICAL_DIFFICULTY_LABELS[q.difficulty]} · v{q.version}
                     </span>
                     <span className="font-mono">
-                      {q.approvalStatus === "approved" ? "Đã duyệt" : "Bản nháp"} · {q.contentHash}
+                      {q.approvalStatus === "approved" ? "Đã duyệt" : "Bản nháp"}
                     </span>
                   </div>
 
@@ -1053,7 +1094,7 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
                   checked={archiveToR2}
                   onChange={(e) => setArchiveToR2(e.target.checked)}
                 />
-                <span>Lưu bản sao gốc vào Cloudflare R2 để tra cứu &amp; đối soát</span>
+                <span>Lưu bản sao gốc trên máy chủ để tra cứu &amp; đối soát</span>
               </label>
 
               <div className="flex flex-wrap gap-2 pt-1">
@@ -1071,7 +1112,7 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
                   onClick={() => void handleCommitImport()}
                   className="flex-1 min-h-[40px] rounded-xl bg-emerald-600 px-3.5 py-2 font-extrabold text-white hover:bg-emerald-700 disabled:opacity-45 cursor-pointer"
                 >
-                  {importBusy === "commit" ? "Đang nạp..." : "2. Lưu vào Kho D1"}
+                  {importBusy === "commit" ? "Đang nạp..." : "2. Lưu vào Thư viện"}
                 </button>
               </div>
             </div>
@@ -1087,7 +1128,7 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
                   <div>• Câu hỏi hợp lệ: {previewResult.package.questions.length}</div>
                   {typeof previewResult.alreadyInDatabase === "number" && (
                     <div>
-                      • Đã có sẵn trên D1: {previewResult.alreadyInDatabase} · Câu mới:{" "}
+                      • Đã có sẵn trong Thư viện: {previewResult.alreadyInDatabase} · Câu mới:{" "}
                       {previewResult.netNewQuestions}
                     </div>
                   )}
@@ -1320,6 +1361,157 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
                 className="min-h-[40px] rounded-xl bg-blue-700 px-5 font-extrabold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
               >
                 {savingEdit ? "Đang lưu..." : "Lưu phiên bản mới"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* INLINE QUICK-EDIT MODAL FOR STANDARDIZED EXAM */}
+      {editingExam && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingExam(null);
+          }}
+        >
+          <form
+            onSubmit={handleSaveEditedExam}
+            className="w-full max-w-xl rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-3 text-xs max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                Chỉnh sửa đề thi chuẩn hóa (v{editingExam.version} → v{editingExam.version + 1})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingExam(null)}
+                className="rounded-lg px-2 py-1 font-bold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+
+            <div>
+              <label className="block font-bold mb-1">Tiêu đề đề thi *</label>
+              <input
+                required
+                value={editingExam.title}
+                onChange={(e) => setEditingExam({ ...editingExam, title: e.target.value })}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 font-semibold"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block font-bold mb-1">Khối lớp</label>
+                <select
+                  value={editingExam.grade}
+                  onChange={(e) => setEditingExam({ ...editingExam, grade: Number(e.target.value) })}
+                  className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5"
+                >
+                  {[12, 11, 10, 9, 8, 7, 6, 5].map((g) => (
+                    <option key={g} value={g}>
+                      Lớp {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold mb-1">Môn học</label>
+                <select
+                  value={editingExam.subjectId}
+                  onChange={(e) => setEditingExam({ ...editingExam, subjectId: e.target.value })}
+                  className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5"
+                >
+                  {CANONICAL_SUBJECTS.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold mb-1">Thời lượng (phút)</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={240}
+                  value={editingExam.durationMinutes}
+                  onChange={(e) =>
+                    setEditingExam({
+                      ...editingExam,
+                      durationMinutes: Math.max(5, Number(e.target.value) || 45),
+                    })
+                  }
+                  className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block font-bold mb-1">Kỳ thi / Mục đích</label>
+                <select
+                  value={editingExam.purposeCode}
+                  onChange={(e) =>
+                    setEditingExam({
+                      ...editingExam,
+                      purposeCode: e.target.value as ExamPurposeCode,
+                    })
+                  }
+                  className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5"
+                >
+                  {(Object.keys(CANONICAL_PURPOSE_LABELS) as ExamPurposeCode[]).map((p) => (
+                    <option key={p} value={p}>
+                      {CANONICAL_PURPOSE_LABELS[p]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold mb-1">Phạm vi chia sẻ</label>
+                <select
+                  value={editingExam.visibilityScope}
+                  onChange={(e) =>
+                    setEditingExam({
+                      ...editingExam,
+                      visibilityScope: e.target.value as CanonicalExamRecord["visibilityScope"],
+                    })
+                  }
+                  className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5"
+                >
+                  <option value="federated_global">Dùng chung toàn hệ thống</option>
+                  <option value="private_draft">Riêng tư giáo viên</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-bold mb-1">Mô tả / Ghi chú đề thi</label>
+              <textarea
+                rows={3}
+                value={editingExam.description || ""}
+                onChange={(e) => setEditingExam({ ...editingExam, description: e.target.value })}
+                placeholder="Ghi chú phạm vi kiến thức, ma trận hoặc hướng dẫn làm bài..."
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 p-2.5"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setEditingExam(null)}
+                className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-600 px-4 font-bold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="min-h-[40px] rounded-xl bg-blue-700 px-5 font-extrabold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+              >
+                {savingEdit ? "Đang lưu..." : "Lưu thay đổi đề thi"}
               </button>
             </div>
           </form>
