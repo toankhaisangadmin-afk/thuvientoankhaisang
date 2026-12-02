@@ -104,8 +104,9 @@ export function registerParityLibraryRoutes(params: {
       }
     };
 
-    ingestFile("src/modules/azota-lms/azota-seed-data.json", "azota_json", "Azota LMS Seed");
-    ingestFile("src/modules/vinatest/vinatest-seed-data.json", "vinatest_json", "VinaTest Seed");
+    ingestFile("src/modules/azota-lms/azota-seed-data.json", "azota_json", "Eureka LMS Seed");
+    ingestFile("src/modules/vinatest/vinatest-seed-data.json", "vinatest_json", "Ngân hàng Câu hỏi Toán Khai Sáng");
+    ingestFile("src/modules/vinatest/exam-catalog-2067.json", "catalog_2067_json", "Danh mục 2.067 đề thi Toán Khai Sáng");
     store.bootstrapped = true;
     saveStore();
     return store;
@@ -182,11 +183,15 @@ export function registerParityLibraryRoutes(params: {
     const subjectId = String(req.query.subjectId || "all");
     const purposeCode = String(req.query.purposeCode || "all");
     const approvalStatus = String(req.query.approvalStatus || "all");
+    const systemFilter = String(req.query.system || "all");
+    const yearFilter = String(req.query.year || "all");
+    const sortMode = String(req.query.sort || "default");
+    const includeSummary = req.query.includeSummary === "1";
     const mineOnly = req.query.mine === "1";
     const page = Math.max(1, Number.parseInt(String(req.query.page || "1"), 10) || 1);
-    const limit = Math.min(50, Math.max(1, Number.parseInt(String(req.query.limit || "12"), 10) || 12));
+    const limit = Math.min(100, Math.max(1, Number.parseInt(String(req.query.limit || "12"), 10) || 12));
 
-    const filtered = store.exams.filter((ex) => {
+    const baseVisible = store.exams.filter((ex) => {
       if (ex.deletedAt) return false;
       if (mineOnly && user) {
         if (ex.authorUid !== user.uid) return false;
@@ -198,24 +203,65 @@ export function registerParityLibraryRoutes(params: {
           return false;
         }
       }
+      return true;
+    });
+
+    const filtered = baseVisible.filter((ex) => {
       if (grade !== "all" && ex.grade !== Number.parseInt(grade, 10)) return false;
       if (subjectId !== "all" && ex.subjectId !== subjectId) return false;
       if (purposeCode !== "all" && ex.purposeCode !== purposeCode) return false;
       if (approvalStatus !== "all" && ex.approvalStatus !== approvalStatus) return false;
+      if (systemFilter === "dgnl" && ex.purposeCode !== "DGNL" && ex.subjectId !== "dgnl") return false;
+      if (systemFilter === "thpt" && (ex.purposeCode === "DGNL" || ex.subjectId === "dgnl")) return false;
+      if (yearFilter !== "all" && String(ex.year || "") !== yearFilter) return false;
       if (q) {
-        const hay = `${ex.title} ${ex.purposeLabel} ${ex.description} ${ex.authorName}`.toLowerCase();
+        const hay = `${ex.title} ${ex.slug} ${ex.purposeLabel} ${ex.description} ${ex.authorName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
 
+    const sorted =
+      sortMode === "newest"
+        ? [...filtered].sort((a, b) => (b.year || 0) - (a.year || 0))
+        : sortMode === "title"
+          ? [...filtered].sort((a, b) => a.title.localeCompare(b.title, "vi"))
+          : filtered;
+
+    let summary;
+    if (includeSummary) {
+      let totalThptExams = 0;
+      let totalDgnlExams = 0;
+      const yearSet = new Set<number>();
+      const bySubject: Record<string, number> = { all: 0 };
+      for (const ex of baseVisible) {
+        const isDgnl = ex.purposeCode === "DGNL" || ex.subjectId === "dgnl";
+        if (isDgnl) totalDgnlExams++;
+        else totalThptExams++;
+        if (ex.year) yearSet.add(ex.year);
+        if (systemFilter === "dgnl" && !isDgnl) continue;
+        if (systemFilter === "thpt" && isDgnl) continue;
+        if (yearFilter !== "all" && String(ex.year || "") !== yearFilter) continue;
+        bySubject.all = (bySubject.all || 0) + 1;
+        bySubject[ex.subjectId] = (bySubject[ex.subjectId] || 0) + 1;
+      }
+      summary = {
+        totalExams: baseVisible.length,
+        totalThptExams,
+        totalDgnlExams,
+        availableYears: [...yearSet].sort((a, b) => b - a),
+        bySubject,
+      };
+    }
+
     const start = (page - 1) * limit;
     res.json({
       ok: true,
-      total: filtered.length,
+      total: sorted.length,
       page,
       limit,
-      exams: filtered.slice(start, start + limit),
+      exams: sorted.slice(start, start + limit),
+      ...(summary ? { summary } : {}),
     });
   });
 
@@ -419,10 +465,15 @@ export function registerParityLibraryRoutes(params: {
     }
 
     const existingExamIds = new Set(store.exams.map((e) => e.id));
+    const existingExamHashes = new Set(store.exams.filter((e) => !e.deletedAt).map((e) => e.contentHash));
     let examsAdded = 0;
+    let examsSkipped = 0;
     for (const ex of preview.package.exams) {
-      if (!existingExamIds.has(ex.id)) {
+      if (existingExamIds.has(ex.id) || existingExamHashes.has(ex.contentHash)) {
+        examsSkipped++;
+      } else {
         existingExamIds.add(ex.id);
+        existingExamHashes.add(ex.contentHash);
         store.exams.unshift(ex);
         examsAdded++;
       }
@@ -459,6 +510,7 @@ export function registerParityLibraryRoutes(params: {
       batchId,
       detectedFormat: preview.detectedFormat,
       examsAdded,
+      examsSkipped,
       questionsAdded,
       questionsSkipped,
     });

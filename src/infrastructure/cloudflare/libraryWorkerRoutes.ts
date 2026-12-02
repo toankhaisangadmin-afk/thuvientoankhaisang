@@ -13,6 +13,7 @@ import {
   type LegacyImportDefaults,
   type LegacyImportFormat,
   type LibraryApprovalStatus,
+  type LibraryCatalogSummary,
   type LibraryImportBatchRecord,
   type LibraryQuestionFormat,
   type LibraryStatsSummary,
@@ -58,6 +59,26 @@ export interface LibraryWorkerBindings {
       options?: { httpMetadata?: { contentType?: string } },
     ): Promise<unknown>;
   };
+}
+
+const LIB_VER_KEY = "kv:library:version";
+
+async function getLibraryCacheVersion(kv: LibraryWorkerBindings["KV"]): Promise<string> {
+  try {
+    const v = await kv.get<number | string>(LIB_VER_KEY, "json");
+    return v ? String(v) : "1";
+  } catch {
+    return "1";
+  }
+}
+
+function bumpLibraryCacheVersion(
+  ctx: { waitUntil(p: Promise<unknown>): void },
+  kv: LibraryWorkerBindings["KV"],
+  invalidateKvKeys: (ctx: { waitUntil(p: Promise<unknown>): void }, kv: LibraryWorkerBindings["KV"], keys: string[]) => void,
+) {
+  ctx.waitUntil(kv.put(LIB_VER_KEY, JSON.stringify(Date.now()), { expirationTtl: 86400 * 30 }).catch(() => undefined));
+  invalidateKvKeys(ctx, kv, ["cache:snapshot", "cache:library:stats:v2"]);
 }
 
 let schemaMigratedInIsolate = false;
@@ -280,13 +301,17 @@ export async function handleWorkerLibraryRoutes(params: {
 
   await ensureCanonicalLibrarySchema(env.DB);
   const viewerUid = user?.uid || "__anon__";
+  const isPublicCacheable = !isAdmin && !user;
+  const cacheVer = isPublicCacheable ? await getLibraryCacheVersion(env.KV) : "priv";
 
   // 1. GET /api/cf/library/stats
   if (request.method === "GET" && pathname === "/api/cf/library/stats") {
-    const cacheKey = "cache:library:stats:v2";
-    const cached = await env.KV.get<LibraryStatsSummary>(cacheKey, "json");
-    if (cached && !isAdmin && !user) {
-      return jsonResponse({ ok: true, stats: cached }, 200, cors);
+    const cacheKey = `cache:library:stats:v${cacheVer}`;
+    if (isPublicCacheable) {
+      const cached = await env.KV.get<LibraryStatsSummary>(cacheKey, "json");
+      if (cached) {
+        return jsonResponse({ ok: true, stats: cached }, 200, cors);
+      }
     }
 
     const visFilter = isAdmin
@@ -366,21 +391,36 @@ export async function handleWorkerLibraryRoutes(params: {
     const subjectId = url.searchParams.get("subjectId") || "all";
     const purposeCode = url.searchParams.get("purposeCode") || "all";
     const approvalStatus = url.searchParams.get("approvalStatus") || "all";
+    const systemFilter = url.searchParams.get("system") || "all";
+    const yearFilter = url.searchParams.get("year") || "all";
+    const sortMode = url.searchParams.get("sort") || "default";
+    const includeSummary = url.searchParams.get("includeSummary") === "1";
     const mineOnly = url.searchParams.get("mine") === "1";
     const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
-    const limit = Math.min(50, Math.max(1, Number.parseInt(url.searchParams.get("limit") || "12", 10) || 12));
+    const limit = Math.min(100, Math.max(1, Number.parseInt(url.searchParams.get("limit") || "12", 10) || 12));
     const offset = (page - 1) * limit;
 
-    const where: string[] = ["deleted_at IS NULL"];
-    const binds: unknown[] = [];
+    const examsCacheKey = `cache:library:exams:v${cacheVer}:${url.searchParams.toString()}`;
+    if (isPublicCacheable && !mineOnly) {
+      const cached = await env.KV.get<Record<string, unknown>>(examsCacheKey, "json");
+      if (cached) {
+        return jsonResponse(cached, 200, cors);
+      }
+    }
+
+    const baseWhere: string[] = ["deleted_at IS NULL"];
+    const baseBinds: unknown[] = [];
 
     if (mineOnly && user) {
-      where.push("author_uid = ?");
-      binds.push(user.uid);
+      baseWhere.push("author_uid = ?");
+      baseBinds.push(user.uid);
     } else if (!isAdmin) {
-      where.push("((visibility_scope = 'federated_global' AND approval_status = 'approved') OR author_uid = ?)");
-      binds.push(viewerUid);
+      baseWhere.push("((visibility_scope = 'federated_global' AND approval_status = 'approved') OR author_uid = ?)");
+      baseBinds.push(viewerUid);
     }
+
+    const where: string[] = [...baseWhere];
+    const binds: unknown[] = [...baseBinds];
 
     if (grade !== "all") {
       where.push("grade = ?");
@@ -398,11 +438,27 @@ export async function handleWorkerLibraryRoutes(params: {
       where.push("approval_status = ?");
       binds.push(approvalStatus);
     }
-    if (q) {
-      where.push("(title LIKE ? OR purpose_label LIKE ? OR description LIKE ? OR author_name LIKE ?)");
-      const pat = `%${q}%`;
-      binds.push(pat, pat, pat, pat);
+    if (systemFilter === "dgnl") {
+      where.push("(purpose_code = 'DGNL' OR subject_id = 'dgnl')");
+    } else if (systemFilter === "thpt") {
+      where.push("(purpose_code != 'DGNL' AND subject_id != 'dgnl')");
     }
+    if (yearFilter !== "all") {
+      where.push("year = ?");
+      binds.push(Number.parseInt(yearFilter, 10));
+    }
+    if (q) {
+      where.push("(title LIKE ? OR slug LIKE ? OR purpose_label LIKE ? OR description LIKE ? OR author_name LIKE ?)");
+      const pat = `%${q}%`;
+      binds.push(pat, pat, pat, pat, pat);
+    }
+
+    const orderBy =
+      sortMode === "newest"
+        ? "COALESCE(year, 0) DESC, COALESCE(updated_at, created_at) DESC, id DESC"
+        : sortMode === "title"
+          ? "title ASC, id ASC"
+          : "CASE WHEN question_count > 0 THEN 0 ELSE 1 END ASC, COALESCE(year, 0) DESC, COALESCE(updated_at, created_at) DESC, id DESC";
 
     const whereClause = where.join(" AND ");
     const [countRow, listRows] = await Promise.all([
@@ -410,28 +466,78 @@ export async function handleWorkerLibraryRoutes(params: {
         .bind(...binds)
         .first<{ cnt: number }>(),
       env.DB.prepare(
-        `SELECT * FROM exams WHERE ${whereClause} ORDER BY COALESCE(updated_at, created_at) DESC, id DESC LIMIT ? OFFSET ?`,
+        `SELECT * FROM exams WHERE ${whereClause} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
       )
         .bind(...binds, limit, offset)
         .all<Record<string, unknown>>(),
     ]);
 
-    return jsonResponse(
-      {
-        ok: true,
-        total: countRow?.cnt || 0,
-        page,
-        limit,
-        exams: (listRows.results || []).map((r) => mapRowToCanonicalExam(r)),
-      },
-      200,
-      cors,
-    );
+    let summary: LibraryCatalogSummary | undefined;
+    if (includeSummary) {
+      const baseSql = baseWhere.join(" AND ");
+      const subWhere = [...baseWhere];
+      const subBinds = [...baseBinds];
+      if (systemFilter === "dgnl") {
+        subWhere.push("(purpose_code = 'DGNL' OR subject_id = 'dgnl')");
+      } else if (systemFilter === "thpt") {
+        subWhere.push("(purpose_code != 'DGNL' AND subject_id != 'dgnl')");
+      }
+      if (yearFilter !== "all") {
+        subWhere.push("year = ?");
+        subBinds.push(Number.parseInt(yearFilter, 10));
+      }
+      const subSql = subWhere.join(" AND ");
+
+      const [totRow, dgnlRow, yearsRes, bySubRes] = await Promise.all([
+        env.DB.prepare(`SELECT COUNT(*) AS cnt FROM exams WHERE ${baseSql}`).bind(...baseBinds).first<{ cnt: number }>(),
+        env.DB.prepare(`SELECT COUNT(*) AS cnt FROM exams WHERE ${baseSql} AND (purpose_code = 'DGNL' OR subject_id = 'dgnl')`).bind(...baseBinds).first<{ cnt: number }>(),
+        env.DB.prepare(`SELECT DISTINCT year FROM exams WHERE ${baseSql} AND year IS NOT NULL ORDER BY year DESC`).bind(...baseBinds).all<{ year: number }>(),
+        env.DB.prepare(`SELECT subject_id, COUNT(*) AS cnt FROM exams WHERE ${subSql} GROUP BY subject_id`).bind(...subBinds).all<{ subject_id: string; cnt: number }>(),
+      ]);
+      const totalExamsAll = totRow?.cnt || 0;
+      const totalDgnlExams = dgnlRow?.cnt || 0;
+      const totalThptExams = Math.max(0, totalExamsAll - totalDgnlExams);
+      const bySubject: Record<string, number> = { all: 0 };
+      for (const r of bySubRes.results || []) {
+        const cnt = Number(r.cnt || 0);
+        bySubject[r.subject_id] = cnt;
+        bySubject.all += cnt;
+      }
+      summary = {
+        totalExams: totalExamsAll,
+        totalThptExams,
+        totalDgnlExams,
+        availableYears: (yearsRes.results || []).map((y) => Number(y.year)).filter((y) => y > 0),
+        bySubject,
+      };
+    }
+
+    const payload = {
+      ok: true,
+      total: countRow?.cnt || 0,
+      page,
+      limit,
+      exams: (listRows.results || []).map((r) => mapRowToCanonicalExam(r)),
+      ...(summary ? { summary } : {}),
+    };
+
+    if (isPublicCacheable && !mineOnly) {
+      ctx.waitUntil(env.KV.put(examsCacheKey, JSON.stringify(payload), { expirationTtl: 120 }).catch(() => undefined));
+    }
+    return jsonResponse(payload, 200, cors);
   }
 
   // 3. GET /api/cf/library/exams/:id
   if (request.method === "GET" && /^\/api\/cf\/library\/exams\/[^/]+$/.test(pathname)) {
     const examId = decodeURIComponent(pathname.slice("/api/cf/library/exams/".length));
+    const examDetailCacheKey = `cache:library:exam:v${cacheVer}:${examId}`;
+    if (isPublicCacheable) {
+      const cached = await env.KV.get<Record<string, unknown>>(examDetailCacheKey, "json");
+      if (cached) {
+        return jsonResponse(cached, 200, cors);
+      }
+    }
+
     const examRow = await env.DB.prepare("SELECT * FROM exams WHERE id = ? AND deleted_at IS NULL")
       .bind(examId)
       .first<Record<string, unknown>>();
@@ -467,7 +573,11 @@ export async function handleWorkerLibraryRoutes(params: {
       examRow,
       questions.map((q) => q.id),
     );
-    return jsonResponse({ ok: true, exam, questions }, 200, cors);
+    const detailPayload = { ok: true, exam, questions };
+    if (isPublicCacheable) {
+      ctx.waitUntil(env.KV.put(examDetailCacheKey, JSON.stringify(detailPayload), { expirationTtl: 300 }).catch(() => undefined));
+    }
+    return jsonResponse(detailPayload, 200, cors);
   }
 
   // 4. GET /api/cf/library/questions
@@ -480,8 +590,16 @@ export async function handleWorkerLibraryRoutes(params: {
     const approvalStatus = url.searchParams.get("approvalStatus") || "all";
     const mineOnly = url.searchParams.get("mine") === "1";
     const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
-    const limit = Math.min(50, Math.max(1, Number.parseInt(url.searchParams.get("limit") || "15", 10) || 15));
+    const limit = Math.min(100, Math.max(1, Number.parseInt(url.searchParams.get("limit") || "15", 10) || 15));
     const offset = (page - 1) * limit;
+
+    const qCacheKey = `cache:library:questions:v${cacheVer}:${url.searchParams.toString()}`;
+    if (isPublicCacheable && !mineOnly) {
+      const cached = await env.KV.get<Record<string, unknown>>(qCacheKey, "json");
+      if (cached) {
+        return jsonResponse(cached, 200, cors);
+      }
+    }
 
     const where: string[] = ["deleted_at IS NULL"];
     const binds: unknown[] = [];
@@ -532,17 +650,17 @@ export async function handleWorkerLibraryRoutes(params: {
         .all<Record<string, unknown>>(),
     ]);
 
-    return jsonResponse(
-      {
-        ok: true,
-        total: countRow?.cnt || 0,
-        page,
-        limit,
-        questions: (rows.results || []).map(mapRowToCanonicalQuestion),
-      },
-      200,
-      cors,
-    );
+    const qPayload = {
+      ok: true,
+      total: countRow?.cnt || 0,
+      page,
+      limit,
+      questions: (rows.results || []).map(mapRowToCanonicalQuestion),
+    };
+    if (isPublicCacheable && !mineOnly) {
+      ctx.waitUntil(env.KV.put(qCacheKey, JSON.stringify(qPayload), { expirationTtl: 120 }).catch(() => undefined));
+    }
+    return jsonResponse(qPayload, 200, cors);
   }
 
   // 5. GET /api/cf/library/export
@@ -764,8 +882,49 @@ export async function handleWorkerLibraryRoutes(params: {
       );
     }
 
+    // Check existing exams in D1 by id or content_hash for 100% idempotent ingestion
+    const existingExamIds = new Set<string>();
+    const existingExamHashes = new Set<string>();
+    const examIdsToCheck = preview.package.exams.map((ex) => ex.id);
+    const examHashesToCheck = preview.package.exams.map((ex) => ex.contentHash);
+    for (let i = 0; i < examIdsToCheck.length; i += 40) {
+      const idChunk = examIdsToCheck.slice(i, i + 40);
+      if (idChunk.length === 0) continue;
+      const placeholders = idChunk.map(() => "?").join(",");
+      const foundEx = await env.DB.prepare(
+        `SELECT id, content_hash FROM exams WHERE id IN (${placeholders}) AND deleted_at IS NULL`,
+      )
+        .bind(...idChunk)
+        .all<{ id: string; content_hash: string | null }>();
+      for (const r of foundEx.results || []) {
+        existingExamIds.add(r.id);
+        if (r.content_hash) existingExamHashes.add(r.content_hash);
+      }
+    }
+    for (let i = 0; i < examHashesToCheck.length; i += 40) {
+      const hashChunk = examHashesToCheck.slice(i, i + 40);
+      if (hashChunk.length === 0) continue;
+      const placeholders = hashChunk.map(() => "?").join(",");
+      const foundEx = await env.DB.prepare(
+        `SELECT id, content_hash FROM exams WHERE content_hash IN (${placeholders}) AND deleted_at IS NULL`,
+      )
+        .bind(...hashChunk)
+        .all<{ id: string; content_hash: string | null }>();
+      for (const r of foundEx.results || []) {
+        existingExamIds.add(r.id);
+        if (r.content_hash) existingExamHashes.add(r.content_hash);
+      }
+    }
+
     let examsAdded = 0;
+    let examsSkipped = 0;
     for (const ex of preview.package.exams) {
+      if (existingExamIds.has(ex.id) || existingExamHashes.has(ex.contentHash)) {
+        examsSkipped++;
+        continue;
+      }
+      existingExamIds.add(ex.id);
+      existingExamHashes.add(ex.contentHash);
       examsAdded++;
       statements.push(
         env.DB.prepare(
@@ -844,7 +1003,7 @@ export async function handleWorkerLibraryRoutes(params: {
       await env.DB.batch(statements.slice(i, i + 40));
     }
 
-    invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:library:stats:v2"]);
+    bumpLibraryCacheVersion(ctx, env.KV, invalidateKvKeys);
     return jsonResponse(
       {
         ok: true,
@@ -852,6 +1011,7 @@ export async function handleWorkerLibraryRoutes(params: {
         batchId,
         detectedFormat: preview.detectedFormat,
         examsAdded,
+        examsSkipped,
         questionsAdded,
         questionsSkipped,
         r2ArchiveKey,
@@ -933,7 +1093,7 @@ export async function handleWorkerLibraryRoutes(params: {
       )
       .run();
 
-    invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:library:stats:v2"]);
+    bumpLibraryCacheVersion(ctx, env.KV, invalidateKvKeys);
     return jsonResponse({ ok: true, id, contentHash }, 201, cors);
   }
 
@@ -1001,7 +1161,7 @@ export async function handleWorkerLibraryRoutes(params: {
       )
       .run();
 
-    invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:library:stats:v2"]);
+    bumpLibraryCacheVersion(ctx, env.KV, invalidateKvKeys);
     return jsonResponse({ ok: true, id, updatedAt: now }, 200, cors);
   }
 
@@ -1021,7 +1181,7 @@ export async function handleWorkerLibraryRoutes(params: {
     await env.DB.prepare("UPDATE questions SET deleted_at = ?, updated_at = ? WHERE id = ?")
       .bind(now, now, id)
       .run();
-    invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:library:stats:v2"]);
+    bumpLibraryCacheVersion(ctx, env.KV, invalidateKvKeys);
     return jsonResponse({ ok: true, id, deletedAt: now }, 200, cors);
   }
 
@@ -1088,7 +1248,7 @@ export async function handleWorkerLibraryRoutes(params: {
       }
     }
 
-    invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:library:stats:v2"]);
+    bumpLibraryCacheVersion(ctx, env.KV, invalidateKvKeys);
     return jsonResponse({ ok: true, id, contentHash }, 201, cors);
   }
 
@@ -1170,7 +1330,7 @@ export async function handleWorkerLibraryRoutes(params: {
       }
     }
 
-    invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:library:stats:v2"]);
+    bumpLibraryCacheVersion(ctx, env.KV, invalidateKvKeys);
     return jsonResponse({ ok: true, id, updatedAt: now }, 200, cors);
   }
 
@@ -1189,7 +1349,7 @@ export async function handleWorkerLibraryRoutes(params: {
     await env.DB.prepare("UPDATE exams SET deleted_at = ?, updated_at = ? WHERE id = ?")
       .bind(now, now, id)
       .run();
-    invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:library:stats:v2"]);
+    bumpLibraryCacheVersion(ctx, env.KV, invalidateKvKeys);
     return jsonResponse({ ok: true, id, deletedAt: now }, 200, cors);
   }
 

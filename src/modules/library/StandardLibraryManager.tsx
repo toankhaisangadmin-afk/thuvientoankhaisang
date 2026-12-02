@@ -429,7 +429,7 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
               Kho Thư Viện Chuẩn Hóa &amp; Trình Nạp Đề Cũ Đa Định Dạng
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-              Thống nhất phân loại Khối · Môn · Chương · Dạng toán, tự động chống trùng lặp nội dung, hỗ trợ nhiều giáo viên cùng soạn/nhân bản và nạp nhanh đề Word, CSV, Azota, VinaTest cũ.
+              Thống nhất phân loại Khối · Môn · Chương · Dạng toán, tự động chống trùng lặp nội dung, hỗ trợ nhiều giáo viên cùng soạn/nhân bản và nạp nhanh đề Word, CSV, Eureka LMS, gói JSON đề cũ Toán Khai Sáng.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -893,7 +893,7 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
           <div className="lg:col-span-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
-                Nạp Đề Cũ Đa Định Dạng (Word · Azota · VinaTest · CSV · 2.067 Catalog)
+                Nạp Đề Cũ Đa Định Dạng (Word · Eureka · TKS JSON · CSV · 2.067 Catalog)
               </h3>
               <div className="flex flex-wrap gap-1.5">
                 <button
@@ -946,7 +946,7 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
                 Kéo thả tệp đề cũ (.json, .txt, .csv, .tsv) hoặc bấm để chọn từ máy
               </span>
               <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Tự động nhận diện JSON Azota, VinaTest, Catalog 2.067, bảng đáp án cuối đề Word/PDF
+                Tự động nhận diện JSON đề cũ (Eureka / TKS v1), Catalog 2.067, bảng đáp án cuối đề Word/PDF
               </span>
               <input
                 type="file"
@@ -966,7 +966,7 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
                 setRawInputText(e.target.value);
                 setPreviewResult(null);
               }}
-              placeholder="Dán nội dung đề cũ (Câu 1: ... A. ... B. ... BẢNG ĐÁP ÁN: 1C 2A...) hoặc JSON Azota/VinaTest/CSV..."
+              placeholder="Dán nội dung đề cũ (Câu 1: ... A. ... B. ... BẢNG ĐÁP ÁN: 1C 2A...) hoặc JSON đề cũ / CSV..."
               className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-950 p-3 font-mono text-xs text-slate-900 dark:text-slate-100 leading-relaxed focus-visible:outline-2 focus-visible:outline-blue-600"
             />
           </div>
@@ -1000,8 +1000,8 @@ export const StandardLibraryManager: React.FC<StandardLibraryManagerProps> = ({
                   >
                     <option value="auto">Tự động nhận diện</option>
                     <option value="raw_text_exam">Văn bản Word / PDF</option>
-                    <option value="azota_json">Azota LMS JSON</option>
-                    <option value="vinatest_json">VinaTest JSON</option>
+                    <option value="azota_json">Eureka / Azota JSON cũ</option>
+                    <option value="vinatest_json">Toán Khai Sáng v1 JSON</option>
                     <option value="catalog_2067_json">Catalog 2.067 JSON</option>
                     <option value="csv_tsv">Bảng CSV / TSV</option>
                     <option value="tks_v2_json">Chuẩn TKS v2 JSON</option>

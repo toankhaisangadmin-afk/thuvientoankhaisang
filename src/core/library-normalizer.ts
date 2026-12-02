@@ -544,14 +544,14 @@ export function normalizeLegacyLibraryPayload(
         structuredExplanation: rawQ.structuredExplanation,
         mediaUrls: rawQ.imageUrl ? [rawQ.imageUrl] : [],
         year: defaults.year,
-        sourceLabel: defaults.sourceName || "VinaTest Library",
+        sourceLabel: defaults.sourceName || "Thư viện Toán Khai Sáng",
         originSource: "vinatest",
       });
       if (reg) docQuestionIds.push(reg.id);
     }
 
     for (const d of docsList) {
-      const docTitle = String(d.title || "Đề thi VinaTest");
+      const docTitle = String(d.title || "Đề thi chuẩn hóa Toán Khai Sáng");
       const gradeNum = inferGradeNumber(d.grade, defaultGrade);
       const subjectId = inferSubjectId(String(d.subjectId || defaultSubject), defaultSubject);
       const purposeCode = inferPurposeCode(docTitle);
@@ -600,7 +600,7 @@ export function normalizeLegacyLibraryPayload(
     }
 
     if (docQuestionIds.length > 0 && docsList.length === 0) {
-      const title = defaults.examTitle || defaults.sourceName || "Bộ câu hỏi nhập từ VinaTest JSON";
+      const title = defaults.examTitle || defaults.sourceName || "Bộ câu hỏi chuẩn hóa Toán Khai Sáng";
       const qs = Array.from(questionByHash.values());
       const examId = `ex-${computeContentFingerprint(`${title}|${docQuestionIds.join(",")}`)}`;
       exams.push({
@@ -614,7 +614,7 @@ export function normalizeLegacyLibraryPayload(
         authorUid,
         authorName,
         title,
-        description: "Chuẩn hóa tự động từ gói JSON VinaTest",
+        description: "Chuẩn hóa tự động từ gói dữ liệu JSON đề cũ",
         stage: gradeToSchoolStage(defaultGrade),
         grade: defaultGrade,
         subjectId: defaultSubject,

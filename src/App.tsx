@@ -1,4 +1,5 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazyWithRetry } from "./utils/lazyWithRetry";
 import { onAuthStateChanged, signInWithPopup, signOut, type User as FirebaseUser } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 import {
@@ -87,38 +88,40 @@ import {
 import type { LessonPlan5512, SharedResourceRecord } from "./domain/ports";
 import { geminiEdgeAiGateway } from "./infrastructure/cloudflare/CloudflareEdgeAdapter";
 
-const TeacherStudioPanel = lazy(() =>
+const TeacherStudioPanel = lazyWithRetry(() =>
   import("./modules/ecosystem/TeacherStudioPanel").then((m) => ({
     default: m.TeacherStudioPanel,
   })),
 );
-const ClassroomEcosystemPanel = lazy(() =>
+const ClassroomEcosystemPanel = lazyWithRetry(() =>
   import("./modules/ecosystem/ClassroomEcosystemPanel").then((m) => ({
     default: m.ClassroomEcosystemPanel,
   })),
 );
-const PersonalVaultAndPeerHelpPanel = lazy(() =>
+const PersonalVaultAndPeerHelpPanel = lazyWithRetry(() =>
   import("./modules/ecosystem/PersonalVaultAndPeerHelpPanel").then((m) => ({
     default: m.PersonalVaultAndPeerHelpPanel,
   })),
 );
-const AdminGovernancePanel = lazy(() =>
+const AdminGovernancePanel = lazyWithRetry(() =>
   import("./modules/ecosystem/AdminGovernancePanel").then((m) => ({
     default: m.AdminGovernancePanel,
   })),
 );
-const VnEduParentConnectPortal = lazy(() =>
+const VnEduParentConnectPortal = lazyWithRetry(() =>
   import("./modules/vnedu-parent/VnEduParentConnectPortal").then((m) => ({
     default: m.VnEduParentConnectPortal,
   })),
 );
-const LiveWorkspaceClassroomHub = lazy(() =>
+const LiveWorkspaceClassroomHub = lazyWithRetry(() =>
   import("./components/LiveWorkspaceClassroomHub").then((m) => ({
     default: m.LiveWorkspaceClassroomHub,
   })),
 );
-const VinaTestArenaModule = lazy(() => import("./modules/vinatest/VinaTestArenaModule"));
-const EurekaTeacherClassroomLMS = lazy(() =>
+const ToanKhaiSangArenaModule = lazyWithRetry(
+  () => import("./modules/toankhaisang/ToanKhaiSangArenaModule"),
+);
+const EurekaTeacherClassroomLMS = lazyWithRetry(() =>
   import("./modules/eureka-lms/EurekaTeacherClassroomLMS").then((m) => ({
     default: m.EurekaTeacherClassroomLMS,
   })),
@@ -1785,7 +1788,7 @@ export default function App() {
 
           {activeTab === "arena" && (
             <div className="pt-3">
-              <VinaTestArenaModule
+              <ToanKhaiSangArenaModule
                 currentUser={{
                   uid: activeUid,
                   displayName,

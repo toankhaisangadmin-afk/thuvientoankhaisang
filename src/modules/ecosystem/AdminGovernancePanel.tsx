@@ -663,14 +663,22 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
 
   const handleSeedD1 = async () => {
     setEdgeBusy("seed");
-    setNotice(null);
+    setNotice({
+      type: "ok",
+      text: "Đang đọc & chuẩn hóa dữ liệu từ Eureka LMS, Toán Khai Sáng và Danh mục 2.067 đề...",
+    });
     try {
-      const [azotaMod, vinatestMod] = await Promise.all([
+      const [azotaMod, vinatestMod, catalogMod] = await Promise.all([
         import("../azota-lms/azota-seed-data.json"),
         import("../vinatest/vinatest-seed-data.json"),
+        import("../vinatest/exam-catalog-2067.json"),
       ]);
       const azotaData = (azotaMod.default || azotaMod) as Record<string, unknown>;
-      const vinatestData = (vinatestMod.default || vinatestMod) as Record<string, unknown>;
+      const tksQuestionBankData = (vinatestMod.default || vinatestMod) as Record<string, unknown>;
+      const catalogData = (catalogMod.default || catalogMod) as {
+        thptExams?: Array<Record<string, unknown>>;
+        dgnlExams?: Array<Record<string, unknown>>;
+      };
 
       const urlSet = new Set<string>();
       const collectUrls = (val: unknown) => {
@@ -691,9 +699,13 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
         }
       };
       collectUrls(azotaData.examLibrary);
-      collectUrls(vinatestData.questions);
+      collectUrls(tksQuestionBankData.questions);
 
-      let importedSummary = "";
+      let addedExams = 0;
+      let addedQuestions = 0;
+      let skippedExams = 0;
+
+      // 1. Nạp gói Eureka LMS & Toán Khai Sáng vào D1 + R2
       try {
         const [azRes, vtRes] = await Promise.all([
           previewOrCommitLibraryImportEdge({
@@ -705,41 +717,75 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
               purposeCode: "THPT_QG",
               year: 2026,
               examTitle: "Kho Đề Toán THPT Chuẩn Hóa",
-              sourceName: "Kho Đề Toán THPT",
+              sourceName: "Kho Đề Toán Khai Sáng (Eureka LMS)",
               visibilityScope: "federated_global",
-              authorName: displayName || "Ban Quản trị",
+              authorName: displayName || "Ban Quản trị Toán Khai Sáng",
             },
             mode: "commit",
             archiveToR2: true,
           }),
           previewOrCommitLibraryImportEdge({
             format: "vinatest_json",
-            rawPayload: vinatestData,
+            rawPayload: tksQuestionBankData,
             defaults: {
               grade: 12,
               subjectId: "math",
               purposeCode: "THPT_QG",
               year: 2026,
-              examTitle: "Ngân Hàng Câu Hỏi Tổng Hợp",
-              sourceName: "Ngân Hàng Câu Hỏi Tổng Hợp",
+              examTitle: "Ngân Hàng Câu Hỏi Chuẩn Toán Khai Sáng",
+              sourceName: "Kho Học Liệu Toán Khai Sáng",
               visibilityScope: "federated_global",
-              authorName: displayName || "Ban Quản trị",
+              authorName: displayName || "Ban Quản trị Toán Khai Sáng",
             },
             mode: "commit",
             archiveToR2: true,
           }),
         ]);
-        const addedE = (azRes.examsAdded || 0) + (vtRes.examsAdded || 0);
-        const addedQ = (azRes.questionsAdded || 0) + (vtRes.questionsAdded || 0);
-        importedSummary = ` · Đã nạp ${addedE} đề, ${addedQ} câu hỏi chuẩn hóa`;
+        addedExams += (azRes.examsAdded || 0) + (vtRes.examsAdded || 0);
+        skippedExams += (azRes.examsSkipped || 0) + (vtRes.examsSkipped || 0);
+        addedQuestions += (azRes.questionsAdded || 0) + (vtRes.questionsAdded || 0);
       } catch {
-        // Fallback to seed endpoint if batch import encounters partial constraint
+        // Continue with catalog sync if base seed already partially exists
+      }
+
+      // 2. Nạp toàn bộ 2.067 đề từ exam-catalog-2067.json theo từng lô 400 đề vào D1 + R2
+      const catalogEntries = [
+        ...(Array.isArray(catalogData.thptExams) ? catalogData.thptExams : []),
+        ...(Array.isArray(catalogData.dgnlExams) ? catalogData.dgnlExams : []),
+      ];
+      const CHUNK_SIZE = 400;
+      const totalChunks = Math.ceil(catalogEntries.length / CHUNK_SIZE);
+      for (let i = 0; i < catalogEntries.length; i += CHUNK_SIZE) {
+        const batchIdx = Math.floor(i / CHUNK_SIZE) + 1;
+        const slice = catalogEntries.slice(i, i + CHUNK_SIZE);
+        setNotice({
+          type: "ok",
+          text: `Đang đồng bộ danh mục 2.067 đề lên Cloudflare D1 & R2 (lô ${batchIdx}/${totalChunks})...`,
+        });
+        const catRes = await previewOrCommitLibraryImportEdge({
+          format: "catalog_2067_json",
+          rawPayload: slice,
+          defaults: {
+            grade: 12,
+            subjectId: "math",
+            visibilityScope: "federated_global",
+            authorName: displayName || "Thư viện Toán Khai Sáng",
+            sourceName: `Danh mục đề Toán Khai Sáng (${batchIdx}/${totalChunks})`,
+          },
+          mode: "commit",
+          archiveToR2: true,
+        });
+        addedExams += catRes.examsAdded || 0;
+        skippedExams += catRes.examsSkipped || 0;
       }
 
       const res = await triggerAdminSeedD1(Array.from(urlSet));
       const snap = await fetchEdgeSnapshot().catch(() => null);
       if (snap) setEdgeSnapshot(snap);
-      setNotice({ type: "ok", text: `${res.message}${importedSummary}` });
+      setNotice({
+        type: "ok",
+        text: `${res.message} · Đã nạp mới ${addedExams} đề, ${addedQuestions} câu hỏi (bỏ qua ${skippedExams} đề đã tồn tại).`,
+      });
     } catch (err) {
       setNotice({
         type: "err",
@@ -754,11 +800,37 @@ export const AdminGovernancePanel: React.FC<AdminGovernancePanelProps> = ({
     setEdgeBusy("mirror");
     setNotice(null);
     try {
-      const res = await triggerAdminMirrorMediaR2();
-      setMirroredSampleAssets(res.sampleAssets || []);
+      let totalMirrored = 0;
+      let totalSkipped = 0;
+      let totalFailed = 0;
+      let remaining = 0;
+      const collectedSamples: Array<{ sourceUrl: string; r2Url: string; objectKey: string }> = [];
+
+      for (let round = 0; round < 10; round++) {
+        const res = await triggerAdminMirrorMediaR2();
+        totalMirrored += res.mirroredCount || 0;
+        totalSkipped += res.skippedCount || 0;
+        totalFailed += res.failedCount || 0;
+        remaining = res.remainingPending ?? 0;
+        for (const s of res.sampleAssets || []) {
+          if (collectedSamples.length < 8) collectedSamples.push(s);
+        }
+        setNotice({
+          type: "ok",
+          text: `Đang đồng bộ Media vào R2 (đợt ${round + 1}): đã lưu ${totalMirrored} tệp, còn ${remaining} URL chờ...`,
+        });
+        if (remaining <= 0 || (res.mirroredCount === 0 && res.skippedCount === 0)) {
+          break;
+        }
+      }
+
+      setMirroredSampleAssets(collectedSamples);
       const snap = await fetchEdgeSnapshot().catch(() => null);
       if (snap) setEdgeSnapshot(snap);
-      setNotice({ type: "ok", text: res.message });
+      setNotice({
+        type: "ok",
+        text: `Hoàn tất đồng bộ R2: đã lưu ${totalMirrored} tệp mới (bỏ qua ${totalSkipped}, lỗi ${totalFailed}${remaining > 0 ? `, còn ${remaining} URL cần kiểm tra lại` : ""}).`,
+      });
     } catch (err) {
       setNotice({
         type: "err",

@@ -32,7 +32,12 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { ExamCatalogBrowser } from "./ExamCatalogBrowser";
+import {
+  previewOrCommitLibraryImportEdge,
+  queryLibraryQuestionsEdge,
+} from "../../adapters/cloudflareEdgeClient";
+import { ToanKhaiSangCatalogBrowser } from "../toankhaisang/ToanKhaiSangCatalogBrowser";
+import { canonicalQuestionToMcq } from "../toankhaisang/toankhaisang-mappers";
 import { MathRenderer, QuestionImage } from "./MathRenderer";
 import { ScientificCalculator } from "./ScientificCalculator";
 import { MultimediaWhiteboard } from "./MultimediaWhiteboard";
@@ -62,7 +67,7 @@ import type {
 
 const initialLibrary = seedDataRaw as unknown as VinaTestDataLibrary;
 
-export interface VinaTestArenaProps {
+export interface ToanKhaiSangArenaProps {
   /** Thông tin user từ toankhaisang.app (hoặc hồ sơ học viên hiện tại) */
   currentUser?: {
     uid?: string;
@@ -150,7 +155,9 @@ function formatTimer(seconds: number): string {
   return `${mm}:${ss}`;
 }
 
-export default function VinaTestArenaModule({
+export type VinaTestArenaProps = ToanKhaiSangArenaProps;
+
+export default function ToanKhaiSangArenaModule({
   currentUser,
   currentUserName,
   initialDatabase,
@@ -162,7 +169,7 @@ export default function VinaTestArenaModule({
   onOpenTeacherStudio,
   onOpenClassrooms,
   onExamStateChange,
-}: VinaTestArenaProps) {
+}: ToanKhaiSangArenaProps) {
   const defaultGoal: StudyGoalConfig = {
     targetExamName: initialLibrary.defaultStudyGoal?.targetExamName || "Kỳ thi Tốt nghiệp THPT & ĐGNL 2027",
     targetExamDate: initialLibrary.defaultStudyGoal?.targetExamDate || "2027-06-11",
@@ -270,6 +277,33 @@ export default function VinaTestArenaModule({
       });
     }
   }, [currentUser?.uid, initialDatabase]);
+
+  // Hydrate canonical approved questions from Cloudflare D1 + KV on mount
+  useEffect(() => {
+    let active = true;
+    queryLibraryQuestionsEdge({ approvalStatus: "approved", limit: 80 })
+      .then((res) => {
+        if (!active || !res.questions || res.questions.length === 0) return;
+        const mapped = res.questions.map(canonicalQuestionToMcq).filter(isValidQuestionContent);
+        if (mapped.length === 0) return;
+        setLibrary((prev) => {
+          const seenIds = new Set(prev.questions.map((q) => q.id));
+          const seenContents = new Set(prev.questions.map((q) => q.content.trim()));
+          const additions = mapped.filter(
+            (q) => !seenIds.has(q.id) && !seenContents.has(q.content.trim()),
+          );
+          if (additions.length === 0) return prev;
+          return {
+            ...prev,
+            questions: [...additions, ...prev.questions],
+          };
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Emit database changes upstream for localStorage / backend persistence
   const isFirstMountRef = useRef(true);
@@ -481,13 +515,14 @@ export default function VinaTestArenaModule({
     });
   }
 
-  // Start a Practice / Mock Exam / PvP 5-question session (chọn câu đúng chuẩn từng môn, tuyệt đối không tráo nhầm sang môn Toán)
+  // Start a Practice / Mock Exam / PvP 5-question session (chọn câu đúng chuẩn từng môn, ưu tiên dữ liệu chuẩn D1)
   function startSession(
     mode: "topic" | "mock_exam" | "pvp_battle",
     execMode: PracticeExecutionMode = "chill_step",
     filterKind: "all" | QuestionKind = "all",
     customSubjectId?: string,
     customTitle?: string,
+    prefetchedPool?: MultipleChoiceQuestion[],
   ) {
     const targetSubId = customSubjectId || currentSubject.id;
     setSessionNotice("");
@@ -513,9 +548,12 @@ export default function VinaTestArenaModule({
       }
     }
 
-    let pool = library.questions.filter(
-      (q) => q.subjectId === targetSubId && isValidQuestionContent(q),
-    );
+    let pool =
+      prefetchedPool && prefetchedPool.length > 0
+        ? prefetchedPool.filter(isValidQuestionContent)
+        : library.questions.filter(
+            (q) => q.subjectId === targetSubId && isValidQuestionContent(q),
+          );
     if (pool.length === 0) {
       pool = initialLibrary.questions.filter(
         (q) => q.subjectId === targetSubId && isValidQuestionContent(q),
@@ -769,19 +807,24 @@ export default function VinaTestArenaModule({
     setActiveNav("tracks");
   }
 
-  function handleImportRawText(e: React.FormEvent) {
+  async function handleImportRawText(e: React.FormEvent) {
     e.preventDefault();
-    if (!rawPasteText.trim()) return;
+    const raw = rawPasteText.trim();
+    if (!raw) return;
     try {
-      if (rawPasteText.trim().startsWith("{")) {
-        const parsedJson = JSON.parse(rawPasteText);
+      let localMsg = "";
+      let payloadForCloud: unknown = raw;
+      let formatForCloud: "auto" | "raw_text_exam" = "raw_text_exam";
+
+      if (raw.startsWith("{") || raw.startsWith("[")) {
+        const parsedJson = JSON.parse(raw);
         const res = mergeVinaTestLibrary(library, parsedJson);
         setLibrary(res.merged);
-        setImportNotice(
-          `✓ Đã nạp thành công ${res.addedQuestions} câu hỏi và ${res.addedDocs} đề thi từ JSON!`,
-        );
+        payloadForCloud = parsedJson;
+        formatForCloud = "auto";
+        localMsg = `✓ Đã nạp ${res.addedQuestions} câu hỏi và ${res.addedDocs} đề thi từ JSON!`;
       } else {
-        const parsedQs = parseRawExamTextToQuestions(rawPasteText, {
+        const parsedQs = parseRawExamTextToQuestions(raw, {
           subjectId: currentSubject.id,
           topicId: currentSubject.topics[0]?.id || "general",
           trackIds: [currentTrack.id],
@@ -796,10 +839,32 @@ export default function VinaTestArenaModule({
           ...prev,
           questions: [...parsedQs, ...prev.questions],
         }));
-        setImportNotice(
-          `✓ Đã bóc tách và nạp thành công ${parsedQs.length} câu hỏi trắc nghiệm mới vào môn ${currentSubject.name}!`,
-        );
+        localMsg = `✓ Đã bóc tách ${parsedQs.length} câu hỏi mới vào môn ${currentSubject.name}!`;
       }
+
+      if (currentUser?.uid && currentUser.uid !== "guest") {
+        try {
+          const cloudRes = await previewOrCommitLibraryImportEdge({
+            format: formatForCloud,
+            rawPayload: payloadForCloud,
+            defaults: {
+              subjectId: currentSubject.id,
+              grade: 12,
+              examTitle: `Đóng góp từ ${displayName} (${currentSubject.name})`,
+              sourceName: `Đóng góp Toán Khai Sáng (${currentSubject.name})`,
+              authorName: displayName,
+              visibilityScope: "federated_global",
+            },
+            mode: "commit",
+            archiveToR2: true,
+          });
+          localMsg += ` · Đã lưu Cloud (${cloudRes.questionsAdded ?? 0} câu mới, ${cloudRes.examsAdded ?? 0} đề).`;
+        } catch {
+          localMsg += " (Đã lưu cục bộ; cần quyền Giáo viên/Admin để đẩy thẳng lên kho chung.)";
+        }
+      }
+
+      setImportNotice(localMsg);
       setRawPasteText("");
     } catch (err) {
       setImportNotice(`⚠️ Lỗi định dạng dữ liệu: ${(err as Error).message}`);
@@ -1195,22 +1260,21 @@ export default function VinaTestArenaModule({
 
             {/* Đóng góp đề thi & Bóc tách câu hỏi tự động */}
             <form
-              onSubmit={handleImportRawText}
-              className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3"
+              onSubmit={(e) => void handleImportRawText(e)}
+              className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-3"
             >
-              <div className="border-b border-slate-200 pb-2.5">
-                <h3 className="flex items-center gap-1.5 text-base font-extrabold text-slate-900">
+              <div className="border-b border-slate-200 dark:border-slate-700 pb-2.5">
+                <h3 className="flex items-center gap-1.5 text-base font-extrabold text-slate-900 dark:text-slate-100">
                   <Upload className="h-4 w-4 text-blue-600" />
                   <span>Đóng góp Đề thi &amp; Import Ngân hàng Câu hỏi</span>
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Dán nội dung đề thi từ file Word/PDF hoặc chuỗi JSON thư viện để nạp thẳng vào Ngân
-                  hàng câu hỏi.
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Dán nội dung đề thi từ file Word/PDF hoặc chuỗi JSON thư viện để nạp và đồng bộ lên Kho Đề Toán Khai Sáng.
                 </p>
               </div>
 
               {importNotice && (
-                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-emerald-800">
+                <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-3 text-xs font-bold text-emerald-800 dark:text-emerald-200">
                   {importNotice}
                 </div>
               )}
@@ -1220,11 +1284,11 @@ export default function VinaTestArenaModule({
                 value={rawPasteText}
                 onChange={(e) => setRawPasteText(e.target.value)}
                 placeholder={`Dán câu hỏi theo mẫu:\nCâu 1: Đạo hàm của hàm số $y = x^2$ là:\nA. $2x$\nB. $x$\nC. $2$\nD. $x^2$\nĐáp án: A\nGiải thích: Áp dụng công thức $(x^n)' = n.x^{n-1}$.`}
-                className="w-full rounded-xl border border-slate-300 p-3 font-mono text-xs focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-950 p-3 font-mono text-xs text-slate-900 dark:text-slate-100 focus:border-blue-600 focus:outline-none"
               />
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-slate-500">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
                   Tự động nhận diện Lý thuyết vs Tính toán &amp; LaTeX.
                 </span>
                 <button
@@ -1238,13 +1302,13 @@ export default function VinaTestArenaModule({
           </div>
 
           {/* Trình Tạo Đề Theo Ma Trận 3 Phần */}
-          <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 pb-2.5">
+          <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-950/20 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 dark:border-indigo-800 pb-2.5">
               <div>
-                <h3 className="text-base font-extrabold text-indigo-950">
-                  Trình Rút Đề Theo Ma Trận 3 Phần &amp; Xuất File Word / PDF ({library.questions.length} câu đã nạp · Danh mục 2.067 đề)
+                <h3 className="text-base font-extrabold text-indigo-950 dark:text-indigo-200">
+                  Trình Rút Đề Theo Ma Trận 3 Phần &amp; Xuất File Word / PDF ({library.questions.length} câu đã nạp · Kho đề Toán Khai Sáng)
                 </h3>
-                <p className="text-xs text-slate-600">
+                <p className="text-xs text-slate-600 dark:text-slate-300">
                   Lọc theo Khối lớp (GRADE_10/11/12), Chương, Dạng toán vi mô và tùy chỉnh số câu
                   Phần I, Phần II, Phần III.
                 </p>
@@ -1390,12 +1454,12 @@ export default function VinaTestArenaModule({
               <span>Kèm đáp án &amp; lời giải tư duy 4 bước Toán Khai Sáng</span>
             </label>
           </div>
-          <ExamCatalogBrowser
+          <ToanKhaiSangCatalogBrowser
             questions={library.questions}
             includeSolutionsOnExport={includeSolutionsExport}
-            onLaunchExamPractice={(subId, title) => {
+            onLaunchExamPractice={(subId, title, _system, examQuestions) => {
               setActiveNav("tracks");
-              startSession("mock_exam", "chill_step", "all", subId, title);
+              startSession("mock_exam", "chill_step", "all", subId, title, examQuestions);
             }}
           />
         </div>

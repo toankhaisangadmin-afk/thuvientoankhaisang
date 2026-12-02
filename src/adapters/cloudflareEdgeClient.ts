@@ -23,6 +23,7 @@ import type {
   LegacyImportDefaults,
   LegacyImportFormat,
   LegacyImportPreviewResult,
+  LibraryCatalogSummary,
   LibraryQueryFilters,
   LibraryStatsSummary,
 } from "../core/library-schema";
@@ -110,13 +111,14 @@ export async function triggerAdminMirrorMediaR2(): Promise<{
   mirroredCount: number;
   skippedCount: number;
   failedCount: number;
+  remainingPending?: number;
   sampleAssets: Array<{ sourceUrl: string; r2Url: string; objectKey: string }>;
   message: string;
 }> {
   const res = await fetch(apiUrl("/api/cf/admin/mirror-media"), {
     method: "POST",
     headers: await authHeaders(),
-    body: JSON.stringify({ limit: 50 }),
+    body: JSON.stringify({ limit: 30 }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "Lỗi đồng bộ tệp media về kho lưu trữ.");
@@ -524,13 +526,17 @@ export async function fetchLibraryStatsEdge(): Promise<LibraryStatsSummary | nul
 
 export async function queryLibraryExamsEdge(
   filters: LibraryQueryFilters & { mine?: boolean } = {},
-): Promise<{ total: number; exams: CanonicalExamRecord[] }> {
+): Promise<{ total: number; exams: CanonicalExamRecord[]; summary?: LibraryCatalogSummary }> {
   const q = new URLSearchParams();
   if (filters.q) q.set("q", filters.q);
   if (filters.grade !== undefined && filters.grade !== "all") q.set("grade", String(filters.grade));
   if (filters.subjectId && filters.subjectId !== "all") q.set("subjectId", filters.subjectId);
   if (filters.purposeCode && filters.purposeCode !== "all") q.set("purposeCode", filters.purposeCode);
   if (filters.approvalStatus && filters.approvalStatus !== "all") q.set("approvalStatus", filters.approvalStatus);
+  if (filters.system && filters.system !== "all") q.set("system", filters.system);
+  if (filters.year !== undefined && filters.year !== "all") q.set("year", String(filters.year));
+  if (filters.sort && filters.sort !== "default") q.set("sort", filters.sort);
+  if (filters.includeSummary) q.set("includeSummary", "1");
   if (filters.mine) q.set("mine", "1");
   if (filters.page) q.set("page", String(filters.page));
   if (filters.limit) q.set("limit", String(filters.limit));
@@ -539,9 +545,14 @@ export async function queryLibraryExamsEdge(
     credentials: "same-origin",
     headers: await authHeaders(false),
   });
-  const data = (await res.json()) as { total?: number; exams?: CanonicalExamRecord[]; error?: string };
+  const data = (await res.json()) as {
+    total?: number;
+    exams?: CanonicalExamRecord[];
+    summary?: LibraryCatalogSummary;
+    error?: string;
+  };
   if (!res.ok) throw new Error(data.error || "Không thể tải danh sách đề thi chuẩn.");
-  return { total: data.total || 0, exams: data.exams || [] };
+  return { total: data.total || 0, exams: data.exams || [], summary: data.summary };
 }
 
 export async function fetchLibraryExamDetailEdge(
@@ -604,6 +615,7 @@ export async function previewOrCommitLibraryImportEdge(input: {
   package?: LegacyImportPreviewResult["package"];
   batchId?: string;
   examsAdded?: number;
+  examsSkipped?: number;
   questionsAdded?: number;
   questionsSkipped?: number;
   r2ArchiveKey?: string;

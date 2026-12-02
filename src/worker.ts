@@ -829,7 +829,44 @@ export default {
     // Non-API requests -> serve built Vite SPA via ASSETS binding (SPA fallback handled by wrangler.jsonc)
     if (!pathname.startsWith("/api/")) {
       if (env.ASSETS) {
-        return env.ASSETS.fetch(request);
+        const assetRes = await env.ASSETS.fetch(request);
+        const ct = assetRes.headers.get("Content-Type") || "";
+        const isStaticAssetRequest =
+          pathname.startsWith("/assets/") ||
+          /\.(?:js|mjs|css|map|json|woff2?|ttf|png|jpe?g|svg|webp|ico|webmanifest)$/i.test(
+            pathname,
+          );
+
+        // Guard: Never let single-page-application fallback return index.html (text/html) for missing JS/CSS modules
+        if (isStaticAssetRequest && ct.includes("text/html")) {
+          return new Response("Asset version expired or not found", {
+            status: 404,
+            headers: {
+              ...cors,
+              "Content-Type": "text/plain; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+
+        const headers = new Headers(assetRes.headers);
+        if (
+          pathname === "/" ||
+          pathname.endsWith(".html") ||
+          pathname === "/sw.js" ||
+          pathname === "/registerSW.js" ||
+          pathname === "/manifest.webmanifest"
+        ) {
+          headers.set("Cache-Control", "no-cache, no-store, must-revalidate");
+        } else if (pathname.startsWith("/assets/")) {
+          headers.set("Cache-Control", "public, max-age=31536000, immutable");
+        }
+
+        return new Response(assetRes.body, {
+          status: assetRes.status,
+          statusText: assetRes.statusText,
+          headers,
+        });
       }
       return jsonResponse({ error: "ASSETS binding chưa sẵn sàng." }, 404, cors);
     }
@@ -1360,7 +1397,7 @@ export default {
       }
 
       const qMediaRows = await env.DB.prepare(
-        "SELECT media_urls_json, content FROM questions WHERE deleted_at IS NULL AND (media_urls_json LIKE '%https://%' OR content LIKE '%https://%') LIMIT 300",
+        "SELECT media_urls_json, content FROM questions WHERE deleted_at IS NULL AND (media_urls_json LIKE '%https://%' OR content LIKE '%https://%') LIMIT 1000",
       ).all<{ media_urls_json: string | null; content: string | null }>();
 
       const httpsUrlPattern = /https:\/\/[^\s"'<>)\]]+/gi;
@@ -1420,6 +1457,7 @@ export default {
         env.DB.prepare("SELECT COUNT(*) AS cnt FROM learners").first<{ cnt: number }>(),
       ]);
 
+      ctx.waitUntil(env.KV.put("kv:library:version", String(Date.now())).catch(() => undefined));
       invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:library:stats:v2"]);
       return jsonResponse(
         {
@@ -1518,6 +1556,12 @@ export default {
           failedCount++;
         }
       }
+      const remainingRow = await env.DB.prepare(
+        "SELECT COUNT(*) AS cnt FROM media_assets WHERE source_url IS NOT NULL AND (size_bytes IS NULL OR size_bytes = 0)",
+      ).first<{ cnt: number }>();
+      const remainingPending = remainingRow?.cnt || 0;
+
+      ctx.waitUntil(env.KV.put("kv:library:version", String(Date.now())).catch(() => undefined));
       invalidateKvKeys(ctx, env.KV, ["cache:snapshot", "cache:files_list", "cache:library:stats:v2"]);
       return jsonResponse(
         {
@@ -1526,8 +1570,9 @@ export default {
           mirroredCount,
           skippedCount,
           failedCount,
+          remainingPending,
           sampleAssets,
-          message: `Đã lưu ${mirroredCount} tệp media về kho lưu trữ nội bộ (bỏ qua ${skippedCount}, lỗi ${failedCount}).`,
+          message: `Đã lưu ${mirroredCount} tệp media về kho lưu trữ nội bộ (bỏ qua ${skippedCount}, lỗi ${failedCount}${remainingPending > 0 ? `, còn ${remainingPending} URL chờ` : ""}).`,
         },
         200,
         cors,

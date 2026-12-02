@@ -302,8 +302,19 @@ export interface LibraryQueryFilters {
   visibilityScope?: VisibilityScope | "all";
   authorUid?: string;
   year?: number | "all";
+  system?: "all" | "thpt" | "dgnl";
+  sort?: "default" | "newest" | "title";
+  includeSummary?: boolean;
   page?: number;
   limit?: number;
+}
+
+export interface LibraryCatalogSummary {
+  totalExams: number;
+  totalThptExams: number;
+  totalDgnlExams: number;
+  availableYears: number[];
+  bySubject: Record<string, number>;
 }
 
 export interface LibraryStatsSummary {
@@ -318,3 +329,4 @@ export interface LibraryStatsSummary {
   byApprovalStatus: Array<{ status: LibraryApprovalStatus; count: number }>;
   recentBatches: LibraryImportBatchRecord[];
 }
+
